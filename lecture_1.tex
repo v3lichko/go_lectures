@@ -1,0 +1,1214 @@
+
+\documentclass[12pt,a4paper]{article}
+
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T2A]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage[russian]{babel}
+\else
+  \usepackage{fontspec}
+  \usepackage{polyglossia}
+  \setdefaultlanguage{russian}
+  \setotherlanguage{english}
+  \setmainfont{DejaVu Serif}
+  \setsansfont{DejaVu Sans}
+  \setmonofont{DejaVu Sans Mono}
+\fi
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{titlesec}
+
+\geometry{margin=2.2cm}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\setlist[itemize]{leftmargin=1.5em}
+\setlist[enumerate]{leftmargin=1.8em}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection.}{0.5em}{}
+
+\lstdefinelanguage{Go}{
+  morekeywords={package,import,func,var,const,type,struct,interface,map,chan,go,defer,return,if,else,for,range,switch,case,default,break,continue,make,nil},
+  sensitive=true,
+  morecomment=[l]{//},
+  morestring=[b]",
+}
+
+\lstset{
+  language=Go,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue},
+  commentstyle=\color{teal},
+  stringstyle=\color{red!60!black},
+  showstringspaces=false,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible
+}
+
+\begin{document}
+
+\begin{center}
+{\LARGE Подробный конспект по лекции 1 курса Go}\\[0.5em]
+{\large Введение + разбор всех присланных файлов построчно}
+\end{center}
+
+\vspace{1em}
+
+\section{Зачем нужен Go}
+
+Go --- это язык программирования, который создавался для практической инженерной разработки: серверов, сетевых сервисов, CLI-утилит, инфраструктурных инструментов и больших кодовых баз. Вводная лекция подаёт Go не как ``ещё один язык'', а как ответ на проблемы современной индустрии: рост проектов, рост зависимостей, распределённые сервисы, многопроцессорные машины и необходимость быстро получать обратную связь от компилятора и инструментов.
+
+В лекции подчёркиваются четыре свойства Go:
+
+\begin{itemize}
+    \item \textbf{Concurrent} --- в языке удобно писать программы, где одновременно выполняются несколько задач.
+    \item \textbf{Garbage Collected} --- память освобождается автоматически, без ручного \texttt{free}.
+    \item \textbf{Systems} --- язык подходит для производительных системных и серверных приложений.
+    \item \textbf{Language} --- это самостоятельный язык со своей философией простоты и инженерной дисциплины.
+\end{itemize}
+
+\subsection{Главные цели Go}
+
+Из лекции вытекают такие цели языка:
+
+\begin{itemize}
+    \item эффективность статической типизации при удобстве записи кода;
+    \item type-safe и memory-safe разработка;
+    \item хорошая поддержка многопоточности;
+    \item эффективный сборщик мусора;
+    \item быстрая компиляция;
+    \item удобная работа с большими объёмами кода.
+\end{itemize}
+
+Ключевая идея: Go ускоряет не только \emph{выполнение программы}, но и \emph{скорость разработки}. Важен быстрый цикл: написал код $\rightarrow$ собрал $\rightarrow$ проверил $\rightarrow$ исправил.
+
+\section{Принципы дизайна Go}
+
+В лекции сформулированы важные принципы дизайна:
+
+\begin{itemize}
+    \item небольшое число ортогональных фич;
+    \item простой синтаксис;
+    \item простая система типов;
+    \item объектная модель без наследования.
+\end{itemize}
+
+Это значит, что в Go стараются избегать лишней сложности. В языке меньше ``магии'', чем во многих других экосистемах. Отсюда вытекают сильные стороны Go:
+
+\begin{itemize}
+    \item код легче читать;
+    \item проще писать инструменты анализа и форматирования;
+    \item большие команды легче договариваются о стиле;
+    \item язык проще держать в голове целиком.
+\end{itemize}
+
+\section{Организация курса и практики}
+
+По лекции курс устроен так:
+
+\begin{itemize}
+    \item 12+ занятий;
+    \item после лекций --- семинарские задания;
+    \item есть большие домашние задания;
+    \item важны дедлайны;
+    \item оценка зависит от выполнения семинаров и домашних работ.
+\end{itemize}
+
+Для тебя как для новичка это означает, что Go надо изучать не только через чтение, но и через постоянную практику:
+
+\begin{itemize}
+    \item запуск программ;
+    \item чтение ошибок компиляции;
+    \item форматирование кода;
+    \item работу с тестами;
+    \item настройку IDE и линтера.
+\end{itemize}
+
+\section{Первая программа: Hello, \foreignlanguage{english}{世界}}
+
+Начинать логично с самого маленького файла.
+
+\subsection{Код}
+
+\begin{lstlisting}
+package main
+
+import "fmt"
+
+func main() {
+	fmt.Println("Hello, 世界")
+}
+\end{lstlisting}
+
+\subsection{Построчный разбор}
+
+\begin{enumerate}
+    \item \texttt{package main}
+
+    Это объявление пакета. В Go любой файл принадлежит какому-то пакету. Пакет \texttt{main} --- специальный: если в нём есть функция \texttt{main()}, то это исполняемая программа.
+
+    \item \texttt{import "fmt"}
+
+    Здесь подключается пакет \texttt{fmt} из стандартной библиотеки. Он нужен для вывода текста и форматированного вывода.
+
+    \item \texttt{func main() \{}
+
+    Это главная функция программы. Выполнение начинается именно с неё.
+
+    \item \texttt{fmt.Println("Hello, 世界")}
+
+    Вызывается функция \texttt{Println} из пакета \texttt{fmt}. Она печатает строку в стандартный вывод и автоматически добавляет перевод строки в конце.
+
+    Важно, что здесь используется Unicode-строка. Это показывает, что Go нормально работает с текстом, содержащим не только ASCII-символы.
+
+    \item \texttt{\}}
+
+    Закрытие функции.
+\end{enumerate}
+
+\subsection{Что важно запомнить}
+
+Минимальная структура простой программы на Go обычно выглядит так:
+
+\begin{lstlisting}
+package main
+
+import "..."
+
+func main() {
+	...
+}
+\end{lstlisting}
+
+\section{Базовый CLI-пример: echo через индексный \texttt{for}}
+
+После Hello World удобно переходить к первой полезной программе, которая работает с аргументами командной строки.
+
+\subsection{Код}
+
+\begin{lstlisting}
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	var s, sep string
+	for i := 1; i < len(os.Args); i++ {
+		s += sep + os.Args[i]
+		sep = " "
+	}
+	fmt.Println(s)
+}
+\end{lstlisting}
+
+\subsection{Что делает программа}
+
+Она берёт аргументы командной строки и склеивает их в одну строку через пробел.
+
+Если выполнить:
+
+\begin{lstlisting}[language={}]
+go run main.go hello go world
+\end{lstlisting}
+
+то вывод будет таким:
+
+\begin{lstlisting}[language={}]
+hello go world
+\end{lstlisting}
+
+\subsection{Построчный разбор}
+
+\begin{enumerate}
+    \item \texttt{package main}
+
+    Это исполняемая программа.
+
+    \item Блок \texttt{import}
+
+    Подключаются:
+    \begin{itemize}
+        \item \texttt{fmt} --- для вывода;
+        \item \texttt{os} --- для доступа к аргументам командной строки.
+    \end{itemize}
+
+    \item \texttt{func main() \{}
+
+    Точка входа.
+
+    \item \texttt{var s, sep string}
+
+    Объявляются две переменные типа \texttt{string}:
+    \begin{itemize}
+        \item \texttt{s} --- в ней будет собираться итоговая строка;
+        \item \texttt{sep} --- разделитель между словами.
+    \end{itemize}
+
+    Так как переменные объявлены без явного значения, они получают \textbf{zero value}. Для \texttt{string} это пустая строка \texttt{""}.
+
+    \item \texttt{for i := 1; i < len(os.Args); i++ \{}
+
+    Это полная форма цикла \texttt{for}. Она состоит из трёх частей:
+    \begin{itemize}
+        \item инициализация: \texttt{i := 1};
+        \item условие: \texttt{i < len(os.Args)};
+        \item действие после итерации: \texttt{i++}.
+    \end{itemize}
+
+    Почему цикл начинается с \texttt{1}, а не с \texttt{0}? Потому что \texttt{os.Args[0]} обычно содержит имя программы, а реальные пользовательские аргументы начинаются с индекса \texttt{1}.
+
+    \item \texttt{s += sep + os.Args[i]}
+
+    К строке \texttt{s} добавляется:
+    \begin{itemize}
+        \item текущий разделитель \texttt{sep};
+        \item очередной аргумент \texttt{os.Args[i]}.
+    \end{itemize}
+
+    На первой итерации \texttt{sep == ""}, поэтому перед первым словом пробел не добавляется.
+
+    \item \texttt{sep = " "}
+
+    После первой итерации разделитель становится пробелом. Значит, все последующие аргументы будут отделяться пробелом.
+
+    \item \texttt{fmt.Println(s)}
+
+    Печатается итоговая собранная строка.
+\end{enumerate}
+
+\subsection{Что этот пример учит}
+
+\begin{itemize}
+    \item как читать аргументы командной строки через \texttt{os.Args};
+    \item как работает индексный \texttt{for};
+    \item что такое \texttt{len(...)};
+    \item что такое zero value;
+    \item как собирать строку из частей.
+\end{itemize}
+
+\section{Более идиоматичный вариант: echo через \texttt{range}}
+
+Теперь тот же пример, но более в стиле Go.
+
+\subsection{Код}
+
+\begin{lstlisting}
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	s, sep := "", ""
+	for _, arg := range os.Args[1:] {
+		s += sep + arg
+		sep = " "
+	}
+	fmt.Println(s)
+}
+\end{lstlisting}
+
+\subsection{Почему этот вариант лучше}
+
+Он делает то же самое, но код короче и читается легче:
+
+\begin{itemize}
+    \item не нужно вручную считать индекс;
+    \item не нужно отдельно писать \texttt{len(os.Args)};
+    \item используется \texttt{range}, который в Go очень распространён;
+    \item сразу виден срез \texttt{os.Args[1:]}.
+\end{itemize}
+
+\subsection{Построчный разбор}
+
+\begin{enumerate}
+    \item \texttt{s, sep := "", ""}
+
+    Короткое объявление двух строковых переменных. Здесь используется \texttt{:=}, то есть тип выводится автоматически.
+
+    \item \texttt{for \_, arg := range os.Args[1:] \{}
+
+    Очень важная строка.
+
+    \begin{itemize}
+        \item \texttt{os.Args} --- слайс аргументов командной строки.
+        \item \texttt{os.Args[1:]} --- новый слайс, содержащий все аргументы, кроме первого элемента.
+        \item \texttt{range} перебирает элементы коллекции.
+        \item Для слайса \texttt{range} обычно возвращает два значения: индекс и элемент.
+        \item Индекс здесь не нужен, поэтому вместо него используется \texttt{\_}.
+        \item \texttt{arg} --- текущий аргумент.
+    \end{itemize}
+
+    \item \texttt{s += sep + arg}
+
+    Добавление аргумента в результирующую строку.
+
+    \item \texttt{sep = " "}
+
+    После первой итерации устанавливается разделитель.
+
+    \item \texttt{fmt.Println(s)}
+
+    Печать результата.
+\end{enumerate}
+
+\subsection{Что важно запомнить}
+
+\begin{itemize}
+    \item \texttt{range} --- один из самых важных инструментов перебора в Go.
+    \item Срез \texttt{s[n:m]} берёт элементы с индекса \texttt{n} до \texttt{m}, не включая \texttt{m}.
+    \item \texttt{\_} используется для игнорирования ненужного значения.
+\end{itemize}
+
+\section{Переменные и zero value}
+
+Лекция отдельно подчёркивает разные формы объявления переменных:
+
+\begin{lstlisting}
+s := ""
+var s string
+var s = ""
+var s string = ""
+\end{lstlisting}
+
+\subsection{Разбор вариантов}
+
+\begin{enumerate}
+    \item \texttt{s := ""}
+
+    Короткое объявление. Наиболее частый вариант внутри функций.
+
+    \item \texttt{var s string}
+
+    Явное объявление с типом, но без начального значения. Переменная получает zero value.
+
+    \item \texttt{var s = ""}
+
+    Явное объявление, но тип выводится из значения.
+
+    \item \texttt{var s string = ""}
+
+    Полная форма: тип указан явно и значение задано сразу.
+\end{enumerate}
+
+\subsection{Zero value}
+
+Zero value --- это значение, которое переменная получает автоматически, если её объявили, но не инициализировали вручную.
+
+Примеры:
+\begin{itemize}
+    \item \texttt{string} $\rightarrow$ \texttt{""}
+    \item \texttt{int} $\rightarrow$ \texttt{0}
+    \item \texttt{bool} $\rightarrow$ \texttt{false}
+    \item указатели, map, слайсы, каналы, интерфейсы $\rightarrow$ \texttt{nil}
+\end{itemize}
+
+Это очень важная идея Go: переменные не бывают ``неопределёнными'', у них всегда есть корректное начальное значение.
+
+\section{Цикл \texttt{for}}
+
+В Go нет отдельного \texttt{while}. Основной цикл языка --- это \texttt{for}.
+
+\subsection{Полная форма}
+
+\begin{lstlisting}
+for initialization; condition; post {
+    // statements
+}
+\end{lstlisting}
+
+\subsection{Форма как \texttt{while}}
+
+\begin{lstlisting}
+for condition {
+    // statements
+}
+\end{lstlisting}
+
+\subsection{Бесконечный цикл}
+
+\begin{lstlisting}
+for {
+    // statements
+}
+\end{lstlisting}
+
+\subsection{Что важно}
+
+Даже когда ты мысленно хочешь написать \texttt{while}, в Go ты всё равно пишешь \texttt{for}. Это одна из базовых особенностей синтаксиса языка.
+
+\section{\texttt{range}}
+
+\texttt{range} используется для перебора коллекций: слайсов, массивов, строк, map, каналов.
+
+\subsection{Типичные формы}
+
+\begin{lstlisting}
+for i, v := range slice {
+    // индекс и значение
+}
+\end{lstlisting}
+
+\begin{lstlisting}
+for i := range slice {
+    // только индекс
+}
+\end{lstlisting}
+
+\begin{lstlisting}
+for _, v := range slice {
+    // только значение
+}
+\end{lstlisting}
+
+\subsection{Что важно}
+
+\begin{itemize}
+    \item \texttt{range} очень часто делает код чище, чем ручная работа с индексами.
+    \item Если переменная объявлена, но не используется, компилятор ругается.
+    \item Поэтому для ``ненужного'' результата обычно применяют \texttt{\_}.
+\end{itemize}
+
+\section{Подсчёт строк: пример \texttt{uniq}}
+
+Это уже первая маленькая полезная программа.
+
+\subsection{Код}
+
+\begin{lstlisting}
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+)
+
+func main() {
+	counts := make(map[string]int)
+	input := bufio.NewScanner(os.Stdin)
+	for input.Scan() {
+		counts[input.Text()]++
+	}
+
+	// NOTE: ignoring potential errors from input.Err()
+	for line, n := range counts {
+		fmt.Printf("%d\t%s\n", n, line)
+	}
+}
+\end{lstlisting}
+
+\subsection{Что делает программа}
+
+Она читает строки из стандартного ввода и считает, сколько раз встретилась каждая строка.
+
+\subsection{Построчный разбор}
+
+\begin{enumerate}
+    \item \texttt{counts := make(map[string]int)}
+
+    Создаётся \texttt{map}, где:
+    \begin{itemize}
+        \item ключ --- строка;
+        \item значение --- целое число.
+    \end{itemize}
+
+    В этой map будут храниться пары \texttt{строка $\rightarrow$ количество повторений}.
+
+    \item \texttt{input := bufio.NewScanner(os.Stdin)}
+
+    Создаётся scanner для чтения из стандартного ввода. \texttt{os.Stdin} --- поток ввода программы.
+
+    \item \texttt{for input.Scan() \{}
+
+    Пока scanner успешно читает следующую строку, цикл продолжается.
+
+    \item \texttt{counts[input.Text()]++}
+
+    Очень важная строка.
+
+    \begin{itemize}
+        \item \texttt{input.Text()} возвращает текущую прочитанную строку.
+        \item \texttt{counts[...]} обращается к map по ключу.
+        \item \texttt{++} увеличивает значение на единицу.
+    \end{itemize}
+
+    Почему это работает даже для новой строки, которой ещё не было в map? Потому что чтение отсутствующего ключа из \texttt{map[string]int} возвращает zero value для \texttt{int}, то есть \texttt{0}. Значит, первое увеличение превращает \texttt{0} в \texttt{1}.
+
+    \item Комментарий про \texttt{input.Err()}
+
+    В примере ошибки scanner сознательно игнорируются. Это нормально для учебного примера, но в продакшн-коде после цикла обычно проверяют \texttt{input.Err()}.
+
+    \item \texttt{for line, n := range counts \{}
+
+    Перебираются все пары из map:
+    \begin{itemize}
+        \item \texttt{line} --- строка;
+        \item \texttt{n} --- число повторений.
+    \end{itemize}
+
+    \item \texttt{fmt.Printf("\%d\textbackslash t\%s\textbackslash n", n, line)}
+
+    Форматированный вывод:
+    \begin{itemize}
+        \item \texttt{\%d} --- число;
+        \item \texttt{\textbackslash t} --- табуляция;
+        \item \texttt{\%s} --- строка;
+        \item \texttt{\textbackslash n} --- перевод строки.
+    \end{itemize}
+\end{enumerate}
+
+\subsection{Темы, которые показывает пример}
+
+\begin{itemize}
+    \item \texttt{map};
+    \item \texttt{make()};
+    \item zero value для значений map;
+    \item чтение из \texttt{stdin};
+    \item \texttt{bufio.Scanner};
+    \item \texttt{Printf}.
+\end{itemize}
+
+\subsection{Очень важное замечание про map}
+
+Порядок обхода map в Go \textbf{не гарантируется}. Если программа выводит строки в другом порядке, чем ты ожидал, это не ошибка.
+
+\section{\texttt{Printf} и форматированный вывод}
+
+В лекции отдельно приводятся форматные спецификаторы:
+
+\begin{center}
+\begin{longtable}{p{0.18\linewidth} p{0.72\linewidth}}
+\texttt{\%d} & десятичное целое число \\
+\texttt{\%x}, \texttt{\%o}, \texttt{\%b} & шестнадцатеричное, восьмеричное и двоичное представление числа \\
+\texttt{\%f}, \texttt{\%g}, \texttt{\%e} & форматы для чисел с плавающей точкой \\
+\texttt{\%t} & булево значение \\
+\texttt{\%c} & символ / rune \\
+\texttt{\%s} & строка \\
+\texttt{\%q} & строка или rune в кавычках \\
+\texttt{\%v} & естественное представление значения \\
+\texttt{\%T} & тип значения \\
+\texttt{\%\%} & символ процента \\
+\end{longtable}
+\end{center}
+
+Важно различать:
+\begin{itemize}
+    \item \texttt{Println} --- просто печатает значения;
+    \item \texttt{Printf} --- печатает по форматной строке;
+    \item \texttt{Fprintf} --- печатает по форматной строке в конкретный writer.
+\end{itemize}
+
+\section{Последовательный HTTP-клиент: \texttt{urlfetch}}
+
+Теперь начинается блок про сеть.
+
+\subsection{Код}
+
+\begin{lstlisting}
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+)
+
+func main() {
+	for _, url := range os.Args[1:] {
+		resp, err := http.Get(url)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "fetch: %v\n", err)
+			os.Exit(1)
+		}
+		b, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "fetch: reading %s: %v\n", url, err)
+			os.Exit(1)
+		}
+		fmt.Printf("%s", b)
+	}
+}
+\end{lstlisting}
+
+\subsection{Что делает программа}
+
+Она получает URL из аргументов командной строки, по очереди делает HTTP GET-запросы, читает ответ целиком и печатает тело ответа в стандартный вывод.
+
+\subsection{Построчный разбор}
+
+\begin{enumerate}
+    \item \texttt{for \_, url := range os.Args[1:]}
+
+    Перебираем все URL, переданные через командную строку.
+
+    \item \texttt{resp, err := http.Get(url)}
+
+    Выполняем HTTP GET-запрос. Возвращаются:
+    \begin{itemize}
+        \item \texttt{resp} --- ответ;
+        \item \texttt{err} --- ошибка.
+    \end{itemize}
+
+    \item \texttt{if err != nil \{ ... \}}
+
+    Базовый паттерн Go: ошибка проверяется сразу после вызова функции.
+
+    \item \texttt{fmt.Fprintf(os.Stderr, "fetch: \%v\textbackslash n", err)}
+
+    Ошибка печатается в \texttt{stderr}, а не в обычный \texttt{stdout}. Это правильно для CLI-утилит.
+
+    \item \texttt{os.Exit(1)}
+
+    Программа завершается с кодом ошибки.
+
+    \item \texttt{b, err := io.ReadAll(resp.Body)}
+
+    Тело ответа читается целиком в память как \texttt{[]byte}.
+
+    \item \texttt{resp.Body.Close()}
+
+    Тело ответа закрывается. Это важно: иначе будут утекать ресурсы.
+
+    \item Повторная проверка \texttt{err}
+
+    Отдельно проверяется ошибка уже во время чтения тела ответа.
+
+    \item \texttt{fmt.Printf("\%s", b)}
+
+    Байтовый срез печатается как строка.
+\end{enumerate}
+
+\subsection{Чему учит этот пример}
+
+\begin{itemize}
+    \item работа с \texttt{net/http};
+    \item явная обработка ошибок;
+    \item работа с \texttt{stderr};
+    \item необходимость закрывать \texttt{resp.Body};
+    \item разница между \texttt{stdout} и \texttt{stderr}.
+\end{itemize}
+
+\section{Конкурентная загрузка URL: \texttt{fetchall}}
+
+Следующий шаг после последовательного клиента --- конкурентный клиент.
+
+\subsection{Код}
+
+\begin{lstlisting}
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"time"
+)
+
+func main() {
+	start := time.Now()
+	ch := make(chan string)
+	for _, url := range os.Args[1:] {
+		go fetch(url, ch) // start a goroutine
+	}
+	for range os.Args[1:] {
+		fmt.Println(<-ch) // receive from channel ch
+	}
+	fmt.Printf("%.2fs elapsed\n", time.Since(start).Seconds())
+}
+
+func fetch(url string, ch chan<- string) {
+	start := time.Now()
+	resp, err := http.Get(url)
+	if err != nil {
+		ch <- fmt.Sprint(err) // send to channel ch
+		return
+	}
+	defer resp.Body.Close() // don't leak resources
+
+	nbytes, err := io.Copy(io.Discard, resp.Body)
+	if err != nil {
+		ch <- fmt.Sprintf("while reading %s: %v", url, err)
+		return
+	}
+	secs := time.Since(start).Seconds()
+	ch <- fmt.Sprintf("%.2fs %7d %s", secs, nbytes, url)
+}
+\end{lstlisting}
+
+\subsection{Что делает программа}
+
+Она запускает несколько HTTP-запросов параллельно: для каждого URL создаётся отдельная goroutine, а результаты возвращаются через канал.
+
+\subsection{Построчный разбор \texttt{main}}
+
+\begin{enumerate}
+    \item \texttt{start := time.Now()}
+
+    Запоминается время старта всей программы.
+
+    \item \texttt{ch := make(chan string)}
+
+    Создаётся канал строк. Через него goroutine'ы будут отправлять результаты обратно в \texttt{main}.
+
+    \item \texttt{for \_, url := range os.Args[1:] \{ go fetch(url, ch) \}}
+
+    Для каждого URL запускается отдельная goroutine.
+
+    Ключевое слово \texttt{go} --- одна из важнейших фич Go. Оно запускает вызов функции конкурентно.
+
+    \item \texttt{for range os.Args[1:] \{ fmt.Println(<-ch) \}}
+
+    Основная функция ждёт столько сообщений из канала, сколько URL было передано.
+
+    Оператор \texttt{<-ch} получает одно значение из канала и блокируется, пока это значение не появится.
+
+    \item \texttt{fmt.Printf("\%.2fs elapsed\textbackslash n", time.Since(start).Seconds())}
+
+    После получения всех результатов печатается общее время работы программы.
+\end{enumerate}
+
+\subsection{Построчный разбор \texttt{fetch}}
+
+\begin{enumerate}
+    \item \texttt{func fetch(url string, ch chan<- string)}
+
+    Функция принимает:
+    \begin{itemize}
+        \item \texttt{url string};
+        \item канал только на отправку: \texttt{chan<- string}.
+    \end{itemize}
+
+    Это хороший приём: тип сразу показывает, что функция должна только отправлять данные в канал.
+
+    \item \texttt{start := time.Now()}
+
+    Запоминается время старта именно этого запроса.
+
+    \item \texttt{resp, err := http.Get(url)}
+
+    Выполняется HTTP GET.
+
+    \item \texttt{if err != nil \{ ch <- fmt.Sprint(err); return \}}
+
+    Если запрос не удался, в канал отправляется строка ошибки, затем функция завершается.
+
+    \item \texttt{defer resp.Body.Close()}
+
+    Закрытие \texttt{Body} откладывается до выхода из функции. Это аккуратный и идиоматичный способ не забыть освободить ресурс.
+
+    \item \texttt{nbytes, err := io.Copy(io.Discard, resp.Body)}
+
+    Тело ответа читается полностью, но данные никуда не сохраняются. Они копируются в \texttt{io.Discard}, который просто отбрасывает их. Зато можно получить число прочитанных байт.
+
+    \item \texttt{if err != nil \{ ... \}}
+
+    Если во время чтения произошла ошибка, она отправляется в канал.
+
+    \item \texttt{secs := time.Since(start).Seconds()}
+
+    Считается время конкретного запроса.
+
+    \item \texttt{ch <- fmt.Sprintf("\%.2fs \%7d \%s", secs, nbytes, url)}
+
+    В канал отправляется строка-отчёт: сколько секунд заняло скачивание, сколько байт было прочитано и какой URL обрабатывался.
+\end{enumerate}
+
+\subsection{Главные идеи примера}
+
+\begin{itemize}
+    \item goroutine --- дешёвый способ запустить работу конкурентно;
+    \item channel --- механизм безопасной передачи данных между concurrent-частями программы;
+    \item порядок вывода не гарантирован: результаты приходят по мере завершения запросов;
+    \item \texttt{defer} особенно удобен для освобождения ресурсов;
+    \item Go позволяет очень компактно писать конкурентный сетевой код.
+\end{itemize}
+
+\section{Минимальный HTTP-сервер}
+
+После HTTP-клиента логично показать обратную сторону: собственный HTTP-сервер.
+
+\subsection{Код}
+
+\begin{lstlisting}
+package main
+
+import (
+	"fmt"
+	"log"
+	"net/http"
+)
+
+func main() {
+	http.HandleFunc("/", handler) // each request calls handler
+	log.Fatal(http.ListenAndServe("localhost:8000", nil))
+}
+
+// handler echoes the Path component of the request URL r.
+func handler(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprintf(w, "URL.Path = %q\n", r.URL.Path)
+}
+\end{lstlisting}
+
+\subsection{Что делает программа}
+
+Она запускает веб-сервер на \texttt{localhost:8000}. На любой запрос по пути \texttt{/...} вызывается функция \texttt{handler}, которая возвращает клиенту путь из URL.
+
+Если открыть, например:
+
+\begin{lstlisting}[language={}]
+http://localhost:8000/hello/world
+\end{lstlisting}
+
+то в ответ можно получить:
+
+\begin{lstlisting}[language={}]
+URL.Path = "/hello/world"
+\end{lstlisting}
+
+\subsection{Построчный разбор}
+
+\begin{enumerate}
+    \item \texttt{http.HandleFunc("/", handler)}
+
+    Регистрируется обработчик для пути \texttt{/}. Когда приходит подходящий HTTP-запрос, вызывается функция \texttt{handler}.
+
+    \item \texttt{log.Fatal(http.ListenAndServe("localhost:8000", nil))}
+
+    Запускается HTTP-сервер на адресе \texttt{localhost:8000}.
+
+    \texttt{ListenAndServe} начинает слушать порт и обрабатывать входящие соединения. Если возникает ошибка, \texttt{log.Fatal} печатает её и завершает программу.
+
+    \item \texttt{func handler(w http.ResponseWriter, r *http.Request)}
+
+    Это HTTP-обработчик. Он принимает:
+    \begin{itemize}
+        \item \texttt{w http.ResponseWriter} --- объект, через который формируется ответ клиенту;
+        \item \texttt{r *http.Request} --- объект запроса.
+    \end{itemize}
+
+    \item \texttt{fmt.Fprintf(w, "URL.Path = \%q\textbackslash n", r.URL.Path)}
+
+    В ответ клиенту записывается путь запроса.
+
+    \texttt{r.URL.Path} --- путь из URL, например \texttt{/hello/world}.
+
+    Спецификатор \texttt{\%q} печатает строку в кавычках.
+\end{enumerate}
+
+\subsection{Что важно понять}
+
+\begin{itemize}
+    \item В Go уже в стандартной библиотеке есть всё необходимое для HTTP-сервера.
+    \item Серверный код получается очень коротким.
+    \item Обработчик получает и запрос, и writer для ответа.
+\end{itemize}
+
+\section{Сервер со счётчиком и \texttt{Mutex}}
+
+Теперь к следующему важному шагу: общее состояние в сервере и синхронизация.
+
+\subsection{Код}
+
+\begin{lstlisting}
+package main
+
+import (
+	"fmt"
+	"log"
+	"net/http"
+	"sync"
+)
+
+var (
+	counter int
+	mu      sync.Mutex
+)
+
+func main() {
+	http.HandleFunc("/", handler)
+	log.Fatal(http.ListenAndServe("localhost:8000", nil))
+}
+
+func handler(w http.ResponseWriter, r *http.Request) {
+	var i int
+
+	mu.Lock()
+	i = counter
+	counter++
+	mu.Unlock()
+
+	fmt.Fprintf(w, "counter = %d\n", i)
+}
+\end{lstlisting}
+
+\subsection{Что делает программа}
+
+Она запускает HTTP-сервер. Каждый запрос получает текущее значение счётчика, после чего счётчик увеличивается на единицу.
+
+То есть первый запрос увидит:
+
+\begin{lstlisting}[language={}]
+counter = 0
+\end{lstlisting}
+
+второй:
+
+\begin{lstlisting}[language={}]
+counter = 1
+\end{lstlisting}
+
+третий:
+
+\begin{lstlisting}[language={}]
+counter = 2
+\end{lstlisting}
+
+и так далее.
+
+\subsection{Почему этот пример важен}
+
+Это первый пример, где появляется \textbf{общее изменяемое состояние}.
+
+Веб-сервер может обслуживать несколько запросов одновременно. Значит, несколько обработчиков могут попытаться одновременно читать и менять одну и ту же переменную \texttt{counter}. Если не защищать такую переменную, возникнет \textbf{гонка данных}.
+
+\subsection{Построчный разбор}
+
+\begin{enumerate}
+    \item Блок глобальных переменных:
+
+\begin{lstlisting}
+var (
+	counter int
+	mu      sync.Mutex
+)
+\end{lstlisting}
+
+    Здесь объявляются:
+    \begin{itemize}
+        \item \texttt{counter int} --- общий счётчик;
+        \item \texttt{mu sync.Mutex} --- мьютекс для защиты доступа к счётчику.
+    \end{itemize}
+
+    \item \texttt{http.HandleFunc("/", handler)}
+
+    Регистрируется обработчик.
+
+    \item \texttt{log.Fatal(http.ListenAndServe("localhost:8000", nil))}
+
+    Запускается сервер.
+
+    \item \texttt{func handler(w http.ResponseWriter, r *http.Request)}
+
+    Это обработчик запроса.
+
+    \item \texttt{var i int}
+
+    Локальная переменная, в которую временно сохраняется текущее значение счётчика.
+
+    \item \texttt{mu.Lock()}
+
+    Захватывается мьютекс. Это означает: участок кода ниже должен выполняться только одним конкурентным потоком выполнения одновременно.
+
+    \item \texttt{i = counter}
+
+    В локальную переменную записывается текущее значение общего счётчика.
+
+    \item \texttt{counter++}
+
+    Общий счётчик увеличивается на единицу.
+
+    \item \texttt{mu.Unlock()}
+
+    Мьютекс освобождается. После этого другой обработчик сможет войти в критическую секцию.
+
+    \item \texttt{fmt.Fprintf(w, "counter = \%d\textbackslash n", i)}
+
+    Клиенту возвращается значение счётчика, которое было актуально на момент входа в критическую секцию.
+\end{enumerate}
+
+\subsection{Что было бы без \texttt{Mutex}}
+
+Без \texttt{mu.Lock()} и \texttt{mu.Unlock()} несколько обработчиков могли бы одновременно:
+
+\begin{itemize}
+    \item прочитать одно и то же старое значение \texttt{counter};
+    \item записать новые значения в неправильном порядке;
+    \item породить гонку данных и непредсказуемое поведение.
+\end{itemize}
+
+То есть \texttt{Mutex} здесь нужен именно для защиты общего состояния.
+
+\section{\texttt{switch}}
+
+Лекция знакомит и с \texttt{switch}. Пример обычного \texttt{switch}:
+
+\begin{lstlisting}
+switch coinflip() {
+case "heads":
+    heads++
+case "tails":
+    tails++
+default:
+    fmt.Println("landed on edge!")
+}
+\end{lstlisting}
+
+\subsection{Как это читается}
+
+\begin{itemize}
+    \item вычисляется результат \texttt{coinflip()};
+    \item если результат \texttt{"heads"}, увеличивается \texttt{heads};
+    \item если \texttt{"tails"}, увеличивается \texttt{tails};
+    \item иначе выполняется \texttt{default}.
+\end{itemize}
+
+В Go \texttt{switch} удобен тем, что по умолчанию нет автоматического проваливания в следующую ветку, как в C-подобных языках. Это делает конструкцию безопаснее и понятнее.
+
+\subsection{Tagless switch}
+
+Ещё один полезный стиль:
+
+\begin{lstlisting}
+func Signum(x int) int {
+    switch {
+    case x > 0:
+        return +1
+    default:
+        return 0
+    case x < 0:
+        return -1
+    }
+}
+\end{lstlisting}
+
+Здесь у \texttt{switch} нет выражения после ключевого слова. Тогда каждая ветка \texttt{case} сама является булевым условием. Это похоже на аккуратный вариант \texttt{if / else if / else}.
+
+\section{Struct и pointers}
+
+Лекция в конце briefly показывает ещё два ключевых понятия.
+
+\subsection{Struct}
+
+\begin{lstlisting}
+type Point struct {
+    X, Y int
+}
+var p Point
+\end{lstlisting}
+
+\texttt{struct} --- это способ объединить несколько полей в один составной тип. Переменная \texttt{p} получит zero value для всех полей, то есть \texttt{p.X == 0} и \texttt{p.Y == 0}.
+
+\subsection{Pointers}
+
+\begin{lstlisting}
+var s string
+p := &s
+s2 := *p
+\end{lstlisting}
+
+\begin{itemize}
+    \item \texttt{\&s} --- адрес переменной \texttt{s};
+    \item \texttt{p} --- указатель на \texttt{s};
+    \item \texttt{*p} --- разыменование, то есть доступ к значению по указателю.
+\end{itemize}
+
+Также в лекции есть идея, что в Go удобно обращаться к полям структуры через указатель:
+
+\begin{lstlisting}
+var p Point
+p.X = 1
+
+var pp *Point
+pp.X = 1
+\end{lstlisting}
+
+Синтаксис \texttt{pp.X} выглядит удобно, потому что Go автоматически разыменовывает указатель при доступе к полю. Но важно понимать: если \texttt{pp == nil}, такая запись завершится ошибкой во время выполнения.
+
+\section{Сборка, запуск, форматирование и семинар}
+
+Из вводной лекции видно, что отдельное внимание уделяется инструментам разработки:
+
+\begin{itemize}
+    \item установка Go;
+    \item работа с репозиторием курса;
+    \item сборка;
+    \item запуск тестов;
+    \item \texttt{gofmt};
+    \item \texttt{goimports};
+    \item настройка IDE;
+    \item запуск тестов и линтера из IDE;
+    \item сдача заданий.
+\end{itemize}
+
+\subsection{Почему это важно}
+
+В Go инструменты --- не побочная тема, а часть культуры языка. Хороший Go-разработчик не только знает синтаксис, но и умеет:
+
+\begin{itemize}
+    \item быстро запускать код;
+    \item читать сообщения компилятора;
+    \item автоматически форматировать код;
+    \item работать с тестами и линтерами.
+\end{itemize}
+
+\section{Главные выводы по лекции}
+
+\begin{enumerate}
+    \item Go создан для больших реальных проектов: серверов, сетевых сервисов, CLI и инфраструктуры.
+    \item Простота языка --- это осознанная цель дизайна, а не ограничение.
+    \item Быстрая компиляция и сильный tooling --- одна из главных сильных сторон Go.
+    \item \texttt{for}, \texttt{range}, \texttt{map}, \texttt{struct}, \texttt{switch} --- базовые кирпичики языка.
+    \item Стандартная библиотека Go очень мощная: уже в первой лекции появляются \texttt{fmt}, \texttt{bufio}, \texttt{os}, \texttt{io}, \texttt{net/http}, \texttt{sync}, \texttt{time}.
+    \item Конкурентность --- одна из центральных причин, почему Go так популярен для серверной разработки.
+    \item При работе с общим состоянием нужна синхронизация, например \texttt{sync.Mutex}.
+\end{enumerate}
+
+\section{Что нужно уметь после этой лекции}
+
+После разбора первой лекции полезно уметь без подсказки:
+
+\begin{itemize}
+    \item написать и запустить \texttt{Hello World};
+    \item прочитать аргументы через \texttt{os.Args};
+    \item использовать \texttt{for} и \texttt{range};
+    \item объявлять переменные разными способами;
+    \item понимать zero value;
+    \item создать и использовать \texttt{map};
+    \item читать строки через \texttt{bufio.Scanner};
+    \item использовать \texttt{Printf} и \texttt{Fprintf};
+    \item сделать простой HTTP GET;
+    \item запустить goroutine и передать результат через канал;
+    \item поднять минимальный HTTP-сервер;
+    \item объяснить, зачем нужен \texttt{Mutex}.
+\end{itemize}
+
+\section{Частые ошибки новичка}
+
+\begin{itemize}
+    \item забыть \texttt{package main};
+    \item забыть импорт нужного пакета;
+    \item ждать отдельного \texttt{while} вместо \texttt{for};
+    \item не понимать, что у переменных есть zero value;
+    \item пытаться писать в nil-map;
+    \item ожидать фиксированный порядок обхода map;
+    \item забывать закрывать \texttt{resp.Body};
+    \item путать \texttt{stdout} и \texttt{stderr};
+    \item обращаться к общим данным из нескольких goroutine без синхронизации;
+    \item разыменовывать nil-указатель.
+\end{itemize}
+
+
+\end{document}
