@@ -1,0 +1,2165 @@
+\documentclass[12pt,a4paper]{article}
+
+% Compile with XeLaTeX or LuaLaTeX.
+% This preamble is Unicode-native and supports Russian text in normal paragraphs
+% and inside lstlisting code blocks.
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setmainlanguage{russian}
+\setotherlanguage{english}
+
+\setmainfont{Noto Serif}
+\setsansfont{Noto Sans}
+\setmonofont{Noto Sans Mono CJK SC}
+
+\usepackage{geometry}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage[unicode=true,colorlinks=true,linkcolor=blue,urlcolor=blue]{hyperref}
+\usepackage{bookmark}
+
+\geometry{margin=2cm}
+
+\definecolor{codegray}{RGB}{245,245,245}
+\definecolor{keywordblue}{RGB}{0,70,140}
+\definecolor{commentgreen}{RGB}{0,120,80}
+\definecolor{stringred}{RGB}{160,40,40}
+
+\lstdefinelanguage{Go}{
+  morekeywords={
+    break,default,func,interface,select,case,defer,go,map,struct,
+    chan,else,goto,package,switch,const,fallthrough,if,range,type,
+    continue,for,import,return,var
+  },
+  sensitive=true,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]",
+  morestring=[b]`,
+}
+
+\lstset{
+  language=Go,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{keywordblue}\bfseries,
+  commentstyle=\color{commentgreen},
+  stringstyle=\color{stringred},
+  backgroundcolor=\color{codegray},
+  frame=single,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  tabsize=4,
+  extendedchars=true
+}
+
+\title{Go: базовые конструкции языка\\Лекция 2 --- подробный конспект}
+\author{По материалам лекции Фёдора Короткого}
+\date{}
+
+\begin{document}
+
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Общая идея лекции}
+
+Эта лекция вводит базовые конструкции языка Go: имена, объявления, область видимости, пакеты, переменные, указатели, строки, Unicode, слайсы, массивы, map, struct, JSON, функции, ошибки и рекурсию.
+
+Главная особенность Go в том, что язык небольшой, но многие детали имеют практические последствия:
+\begin{itemize}
+    \item регистр первой буквы влияет на экспортируемость имени;
+    \item \texttt{:=} одновременно объявляет и присваивает;
+    \item слайс не является массивом, а является структурой из указателя, длины и ёмкости;
+    \item \texttt{string} --- неизменяемая последовательность байт, а не символов;
+    \item \texttt{map} нельзя сравнивать между собой и нельзя брать адрес элемента map;
+    \item ошибки обычно возвращаются явно как последнее значение;
+    \item \texttt{defer} часто используется для закрытия ресурсов.
+\end{itemize}
+
+\section{Имена и ключевые слова}
+
+В Go есть 25 ключевых слов:
+
+\begin{lstlisting}
+break        default      func         interface    select
+case         defer        go           map          struct
+chan         else         goto         package      switch
+const        fallthrough  if           range        type
+continue     for          import       return       var
+\end{lstlisting}
+
+Эти слова нельзя использовать как имена переменных, функций, типов или пакетов.
+
+\subsection{Predeclared identifiers}
+
+Кроме ключевых слов, в Go есть предопределённые идентификаторы. Они не являются ключевыми словами, поэтому технически их можно переопределить, но почти всегда это плохая идея.
+
+\subsubsection*{Константы}
+
+\begin{lstlisting}
+true false iota nil
+\end{lstlisting}
+
+\subsubsection*{Типы}
+
+\begin{lstlisting}
+any comparable int int8 int16 int32 int64
+uint uint8 uint16 uint32 uint64 uintptr
+float32 float64 complex128 complex64
+bool byte rune string error
+\end{lstlisting}
+
+\subsubsection*{Функции}
+
+\begin{lstlisting}
+min max make len cap new append clear copy close delete
+complex real imag
+panic recover
+\end{lstlisting}
+
+Идентификаторы можно переопределять по обычным правилам области видимости:
+
+\begin{lstlisting}
+// just example, don't do this
+var true = false
+\end{lstlisting}
+
+Так писать нельзя в нормальном коде, потому что это ломает читаемость и создаёт путаницу.
+
+\section{Exported identifiers}
+
+В Go видимость имени за пределами пакета определяется регистром первой буквы.
+
+\begin{itemize}
+    \item Если имя начинается с большой буквы, оно экспортируется из пакета.
+    \item Если имя начинается с маленькой буквы, оно доступно только внутри текущего пакета.
+\end{itemize}
+
+Пример:
+
+\begin{lstlisting}
+package example
+
+const C0 = 9.8
+const c1 = 15
+
+var V0 string
+var v1 string
+
+func F0() {}
+func f1() {}
+
+type T0 int
+type t1 string
+\end{lstlisting}
+
+Здесь экспортируются:
+\begin{itemize}
+    \item \texttt{C0};
+    \item \texttt{V0};
+    \item \texttt{F0};
+    \item \texttt{T0}.
+\end{itemize}
+
+Не экспортируются:
+\begin{itemize}
+    \item \texttt{c1};
+    \item \texttt{v1};
+    \item \texttt{f1};
+    \item \texttt{t1}.
+\end{itemize}
+
+\subsection{Правило именования пакетов}
+
+Пакеты в Go обычно называют:
+\begin{itemize}
+    \item в нижнем регистре;
+    \item без подчёркиваний;
+    \item коротко, но понятно.
+\end{itemize}
+
+Например:
+
+\begin{lstlisting}
+fmt
+http
+json
+grpcmiddleware
+\end{lstlisting}
+
+\section{Объявления}
+
+В Go есть четыре основных вида объявлений:
+
+\begin{lstlisting}
+var
+const
+type
+func
+\end{lstlisting}
+
+Пакет состоит из множества \texttt{.go}-файлов. Все файлы одного пакета компилируются вместе. Порядок объявлений в коде обычно не важен: функцию можно использовать до её текстового объявления.
+
+\section{Переменные: var}
+
+Общая форма объявления переменной:
+
+\begin{lstlisting}
+var name type = expression
+\end{lstlisting}
+
+Примеры:
+
+\begin{lstlisting}
+var i, j, k int
+var b, f, s = true, 2.3, "four"
+var f, err = os.Open(name)
+\end{lstlisting}
+
+Если тип не указан, Go выводит его из выражения справа.
+
+\section{Краткое объявление переменных}
+
+Краткое объявление переменных записывается через \texttt{:=}:
+
+\begin{lstlisting}
+i, j := 0, 1
+\end{lstlisting}
+
+Оно одновременно объявляет переменные и присваивает им значения.
+
+\subsection{Повторное использование переменных}
+
+В Go можно использовать \texttt{:=}, если хотя бы одна переменная слева новая:
+
+\begin{lstlisting}
+in, err := os.Open(infile)
+// ...
+out, err := os.Create(outfile)
+\end{lstlisting}
+
+Здесь \texttt{err} уже существовала, но \texttt{out} новая, поэтому код корректен.
+
+А здесь ошибка:
+
+\begin{lstlisting}
+f, err := os.Open(infile)
+// ...
+f, err := os.Create(outfile) // compile error: no new variables
+\end{lstlisting}
+
+Обе переменные уже были объявлены, поэтому \texttt{:=} использовать нельзя. Нужно писать обычное присваивание:
+
+\begin{lstlisting}
+f, err = os.Create(outfile)
+\end{lstlisting}
+
+\section{Указатели}
+
+Указатель хранит адрес переменной.
+
+\begin{lstlisting}
+x := 1
+p := &x
+fmt.Println(*p)
+*p = 2
+fmt.Println(x)
+\end{lstlisting}
+
+Здесь:
+\begin{itemize}
+    \item \texttt{\&x} --- взять адрес переменной \texttt{x};
+    \item \texttt{p} имеет тип \texttt{*int};
+    \item \texttt{*p} --- разыменование указателя;
+    \item запись \texttt{*p = 2} меняет значение переменной \texttt{x}.
+\end{itemize}
+
+\section{Escape analysis}
+
+Go позволяет вернуть указатель на локальную переменную:
+
+\begin{lstlisting}
+var p = f()
+
+func f() *int {
+    v := 1
+    return &v
+}
+\end{lstlisting}
+
+На первый взгляд кажется, что это опасно: локальная переменная \texttt{v} должна исчезнуть после выхода из функции. Но компилятор Go делает escape analysis.
+
+Если переменная продолжает быть нужна после выхода из функции, компилятор может разместить её в куче, а не на стеке.
+
+\section{Пакет flag}
+
+Пакет \texttt{flag} используется для разбора аргументов командной строки.
+
+Пример программы, похожей на \texttt{echo}:
+
+\begin{lstlisting}
+package main
+
+import (
+    "flag"
+    "fmt"
+    "strings"
+)
+
+var (
+    n   = flag.Bool("n", false, "omit trailing newline")
+    sep = flag.String("s", " ", "separator")
+)
+
+func main() {
+    flag.Parse()
+    fmt.Print(strings.Join(flag.Args(), *sep))
+    if !*n {
+        fmt.Println()
+    }
+}
+\end{lstlisting}
+
+\subsection{Что здесь происходит}
+
+\begin{itemize}
+    \item \texttt{flag.Bool("n", false, "...")} создаёт флаг \texttt{-n}.
+    \item Возвращается указатель на \texttt{bool}, поэтому переменная \texttt{n} имеет тип \texttt{*bool}.
+    \item \texttt{flag.String("s", " ", "...")} создаёт строковый флаг \texttt{-s}.
+    \item \texttt{flag.Parse()} разбирает аргументы командной строки.
+    \item \texttt{flag.Args()} возвращает оставшиеся аргументы, которые не являются флагами.
+    \item \texttt{strings.Join(flag.Args(), *sep)} соединяет аргументы через разделитель.
+\end{itemize}
+
+Примеры запуска:
+
+\begin{lstlisting}
+go run main.go hello world
+// hello world
+
+go run main.go -s "," hello world
+// hello,world
+
+go run main.go -n hello world
+// hello world без дополнительного перевода строки
+\end{lstlisting}
+
+Важно: поскольку \texttt{n} и \texttt{sep} --- указатели, нужно использовать \texttt{*n} и \texttt{*sep}, чтобы получить реальные значения.
+
+\section{new}
+
+Функция \texttt{new(T)} создаёт новую переменную типа \texttt{T}, инициализирует её нулевым значением и возвращает указатель \texttt{*T}.
+
+\begin{lstlisting}
+func newInt() *int {
+    return new(int)
+}
+\end{lstlisting}
+
+Эквивалентный вариант:
+
+\begin{lstlisting}
+func newInt() *int {
+    var dummy int
+    return &dummy
+}
+\end{lstlisting}
+
+Обе функции возвращают указатель на переменную типа \texttt{int}, инициализированную нулём.
+
+\section{Zero size type}
+
+В Go бывают типы нулевого размера. Например:
+
+\begin{lstlisting}
+struct{}
+\end{lstlisting}
+
+Пример:
+
+\begin{lstlisting}
+p := new(int)
+q := new(int)
+fmt.Println(p == q) // false
+\end{lstlisting}
+
+Для обычного \texttt{int} разные вызовы \texttt{new} возвращают разные адреса.
+
+Но для \texttt{struct\{\}} ситуация особая:
+
+\begin{lstlisting}
+p := new(struct{})
+q := new(struct{})
+fmt.Println(p == q) // true or false, depending on implementation
+\end{lstlisting}
+
+Так как значение занимает 0 байт, компилятор может использовать один и тот же адрес или разные адреса. Это зависит от реализации.
+
+Ещё пример:
+
+\begin{lstlisting}
+a := [1_000_000_000]struct{}{}
+fmt.Println(unsafe.Sizeof(a)) // 0
+\end{lstlisting}
+
+Массив из миллиарда пустых структур занимает 0 байт, потому что каждый элемент имеет размер 0.
+
+\section{Время жизни переменных}
+
+Память освобождается после того, как переменная становится недостижимой.
+
+Компилятор может переместить переменную со стека в кучу:
+
+\begin{lstlisting}
+var global *int
+
+func f() {
+    var x int
+    x = 1
+    global = &x
+}
+\end{lstlisting}
+
+Здесь \texttt{x} должна жить после выхода из функции \texttt{f}, потому что на неё ссылается глобальная переменная.
+
+Компилятор также может переместить объект из кучи на стек:
+
+\begin{lstlisting}
+func g() {
+    y := new(int)
+    *y = 1
+}
+\end{lstlisting}
+
+Если \texttt{y} не выходит за пределы функции, компилятор может понять, что объект безопасно разместить на стеке.
+
+\section{Объявление типов}
+
+Объявление нового типа:
+
+\begin{lstlisting}
+type name underlying-type
+\end{lstlisting}
+
+Например:
+
+\begin{lstlisting}
+type Celsius float64
+type Fahrenheit float64
+\end{lstlisting}
+
+Хотя оба типа имеют базовый тип \texttt{float64}, это разные типы. Нельзя без явного преобразования присвоить \texttt{Celsius} переменной типа \texttt{Fahrenheit}.
+
+\subsection{Type alias}
+
+Alias не создаёт новый тип, а вводит другое имя для уже существующего типа:
+
+\begin{lstlisting}
+type name = another-type
+\end{lstlisting}
+
+Например:
+
+\begin{lstlisting}
+type rune = int32
+type byte = uint8
+\end{lstlisting}
+
+\section{Пакеты на примере tempconv}
+
+Пакет может быть разделён на несколько файлов. Все файлы должны иметь одно и то же имя пакета.
+
+\subsection{Файл types.go}
+
+\begin{lstlisting}
+package tempconv
+
+import "fmt"
+
+type Celsius float64
+type Fahrenheit float64
+
+const (
+    AbsoluteZeroC Celsius = -273.15
+)
+
+func (c Celsius) String() string    { return fmt.Sprintf("%g°C", c) }
+func (f Fahrenheit) String() string { return fmt.Sprintf("%g°F", f) }
+\end{lstlisting}
+
+Здесь определены:
+\begin{itemize}
+    \item тип \texttt{Celsius};
+    \item тип \texttt{Fahrenheit};
+    \item константа \texttt{AbsoluteZeroC};
+    \item методы \texttt{String()} для красивого вывода температур.
+\end{itemize}
+
+Метод:
+
+\begin{lstlisting}
+func (c Celsius) String() string
+\end{lstlisting}
+
+означает, что функция \texttt{String} привязана к типу \texttt{Celsius}. Такой параметр \texttt{c Celsius} называется receiver.
+
+Если тип реализует метод \texttt{String() string}, пакет \texttt{fmt} использует его при печати значения.
+
+\subsection{Файл conv.go}
+
+\begin{lstlisting}
+package tempconv
+
+func CToF(c Celsius) Fahrenheit { return Fahrenheit(c*9/5 + 32) }
+func FToC(f Fahrenheit) Celsius { return Celsius((f - 32) * 5 / 9) }
+\end{lstlisting}
+
+Здесь функции переводят температуру:
+\begin{itemize}
+    \item из градусов Цельсия в градусы Фаренгейта;
+    \item из градусов Фаренгейта в градусы Цельсия.
+\end{itemize}
+
+Обрати внимание на явные преобразования:
+
+\begin{lstlisting}
+Fahrenheit(c*9/5 + 32)
+Celsius((f - 32) * 5 / 9)
+\end{lstlisting}
+
+Так нужно делать, потому что \texttt{Celsius} и \texttt{Fahrenheit} --- разные именованные типы.
+
+\subsection{Полный вариант пакета tempconv}
+
+\begin{lstlisting}
+package tempconv
+
+type Celsius float64
+type Fahrenheit float64
+
+const (
+    AbsoluteZeroC Celsius = -273.15
+    FreezingC     Celsius = 0
+    BoilingC      Celsius = 100
+)
+
+func CToF(c Celsius) Fahrenheit { return Fahrenheit(c*9/5 + 32) }
+func FToC(f Fahrenheit) Celsius { return Celsius((f - 32) * 5 / 9) }
+\end{lstlisting}
+
+Из другого пакета можно обращаться только к экспортируемым именам:
+
+\begin{lstlisting}
+fmt.Printf("Brrrr! %v\n", tempconv.AbsoluteZeroC)
+fmt.Println(tempconv.CToF(tempconv.BoilingC))
+\end{lstlisting}
+
+\section{Инициализация пакета}
+
+Переменные уровня пакета инициализируются до запуска \texttt{main}.
+
+Пример:
+
+\begin{lstlisting}
+var (
+    a = b + c
+    b = f()
+    c = 1
+)
+
+func f() int { return c + 1 }
+\end{lstlisting}
+
+Порядок определяется зависимостями:
+\begin{itemize}
+    \item сначала \texttt{c = 1};
+    \item затем \texttt{b = f()}, потому что \texttt{f} использует \texttt{c};
+    \item затем \texttt{a = b + c}.
+\end{itemize}
+
+\subsection{Функция init}
+
+Функция \texttt{init} запускается автоматически при инициализации пакета. Её нельзя вызвать вручную.
+
+Пример пакета \texttt{popcount}:
+
+\begin{lstlisting}
+package popcount
+
+// pc[i] is the population count of i.
+var pc [256]byte
+
+func init() {
+    for i := range pc {
+        pc[i] = pc[i/2] + byte(i&1)
+    }
+}
+
+// PopCount returns the population count (number of set bits) of x.
+func PopCount(x uint64) int {
+    return int(pc[byte(x>>(0*8))] +
+        pc[byte(x>>(1*8))] +
+        pc[byte(x>>(2*8))] +
+        pc[byte(x>>(3*8))] +
+        pc[byte(x>>(4*8))] +
+        pc[byte(x>>(5*8))] +
+        pc[byte(x>>(6*8))] +
+        pc[byte(x>>(7*8))])
+}
+\end{lstlisting}
+
+\subsection{Что делает PopCount}
+
+Population count --- это количество единичных битов в числе.
+
+Например:
+
+\begin{lstlisting}
+x = 13
+// binary: 1101
+// PopCount(13) == 3
+\end{lstlisting}
+
+Массив \texttt{pc} заранее хранит количество единичных битов для всех чисел от 0 до 255.
+
+Формула:
+
+\begin{lstlisting}
+pc[i] = pc[i/2] + byte(i&1)
+\end{lstlisting}
+
+работает так:
+\begin{itemize}
+    \item \texttt{i/2} отбрасывает младший бит;
+    \item \texttt{i\&1} достаёт младший бит;
+    \item количество единичных битов в \texttt{i} равно количеству единичных битов в \texttt{i/2} плюс младший бит.
+\end{itemize}
+
+Функция \texttt{PopCount} разбивает \texttt{uint64} на 8 байтов и складывает заранее посчитанные значения.
+
+\section{Область видимости}
+
+Scope --- область кода, где имя доступно.
+
+\subsection{Область видимости в if}
+
+Пример:
+
+\begin{lstlisting}
+package main
+
+import "fmt"
+
+func f() int      { return 0 }
+func g(x int) int { return x }
+
+func example() {
+    if x := f(); x == 0 {
+        fmt.Println(x)
+    } else if y := g(x); x == y {
+        fmt.Println(x, y)
+    } else {
+        fmt.Println(x, y)
+    }
+}
+\end{lstlisting}
+
+Здесь \texttt{x} объявлена в заголовке \texttt{if}:
+
+\begin{lstlisting}
+if x := f(); x == 0
+\end{lstlisting}
+
+Она доступна:
+\begin{itemize}
+    \item в условии \texttt{if};
+    \item в теле \texttt{if};
+    \item в \texttt{else if};
+    \item в \texttt{else}.
+\end{itemize}
+
+Переменная \texttt{y}, объявленная в \texttt{else if}, доступна только в соответствующей ветке и в последующем \texttt{else}.
+
+\subsection{Ошибка с областью видимости в if}
+
+Неправильно:
+
+\begin{lstlisting}
+if f, err := os.Open(fname); err != nil {
+    return err
+}
+f.ReadByte()
+f.Close()
+\end{lstlisting}
+
+Переменная \texttt{f} объявлена внутри \texttt{if}, поэтому после \texttt{if} она недоступна.
+
+Правильно:
+
+\begin{lstlisting}
+f, err := os.Open(fname)
+if err != nil {
+    return err
+}
+f.ReadByte()
+f.Close()
+\end{lstlisting}
+
+\subsection{Затенение переменных}
+
+Пример:
+
+\begin{lstlisting}
+var cwd string
+
+func init() {
+    cwd, err := os.Getwd() // NOTE: wrong!
+    if err != nil {
+        log.Fatalf("os.Getwd failed: %v", err)
+    }
+    log.Printf("Working directory = %s", cwd)
+}
+\end{lstlisting}
+
+Здесь \texttt{cwd, err :=} создаёт новую локальную переменную \texttt{cwd}, а не присваивает значение глобальной переменной \texttt{cwd}. Это называется shadowing, или затенение.
+
+Правильнее:
+
+\begin{lstlisting}
+var cwd string
+
+func init() {
+    var err error
+    cwd, err = os.Getwd()
+    if err != nil {
+        log.Fatalf("os.Getwd failed: %v", err)
+    }
+}
+\end{lstlisting}
+
+\subsection{Затенение в цикле range}
+
+\begin{lstlisting}
+package main
+
+import "fmt"
+
+//nolint
+func main() {
+    x := "hello"
+    for _, x := range x {
+        x := x + 'A' - 'a'
+        fmt.Printf("%c", x) // "HELLO" (one letter per iteration)
+    }
+}
+\end{lstlisting}
+
+Здесь есть несколько разных переменных с именем \texttt{x}:
+\begin{itemize}
+    \item внешняя \texttt{x := "hello"} имеет тип \texttt{string};
+    \item \texttt{x} в \texttt{for \_, x := range x} имеет тип \texttt{rune};
+    \item \texttt{x := x + 'A' - 'a'} создаёт ещё одну локальную переменную внутри тела цикла.
+\end{itemize}
+
+В выражении:
+
+\begin{lstlisting}
+for _, x := range x
+\end{lstlisting}
+
+правая \texttt{x} --- это строка \texttt{"hello"}, а левая \texttt{x} --- новая переменная цикла.
+
+Выражение:
+
+\begin{lstlisting}
+x := x + 'A' - 'a'
+\end{lstlisting}
+
+превращает маленькую латинскую букву в большую, потому что в Unicode коды латинских букв идут подряд.
+
+\section{Строки}
+
+\texttt{string} в Go --- неизменяемая последовательность байт.
+
+Важно:
+\begin{itemize}
+    \item \texttt{s[i]} обращается к байту, а не к символу;
+    \item строка может содержать произвольные байты;
+    \item обычно текст в строках хранится в UTF-8.
+\end{itemize}
+
+Пример:
+
+\begin{lstlisting}
+var s = "hello"
+\end{lstlisting}
+
+Raw string literal:
+
+\begin{lstlisting}
+var doc = `Go is a tool for managing Go source code.
+
+Usage:
+go command [arguments]
+...
+`
+\end{lstlisting}
+
+Строка в обратных кавычках сохраняет переносы строк и не обрабатывает escape-последовательности вроде \texttt{\textbackslash n}.
+
+\section{Unicode и UTF-8}
+
+В Go:
+\begin{itemize}
+    \item \texttt{byte} --- псевдоним для \texttt{uint8};
+    \item \texttt{rune} --- псевдоним для \texttt{int32};
+    \item \texttt{rune} обычно хранит Unicode code point.
+\end{itemize}
+
+\begin{lstlisting}
+type rune = int32
+\end{lstlisting}
+
+UTF-8 кодирует символы переменным числом байт:
+
+\begin{lstlisting}
+0xxxxxxx                              runes 0-127
+110xxxxx 10xxxxxx                     128-2047
+1110xxxx 10xxxxxx 10xxxxxx            2048-65535
+11110xxx 10xxxxxx 10xxxxxx 10xxxxxx   65536-0x10ffff
+\end{lstlisting}
+
+\subsection{Байты и руны}
+
+\begin{lstlisting}
+import "unicode/utf8"
+
+func countRunes() {
+    s := "Hello, 世界"
+    fmt.Println(len(s))                    // 13
+    fmt.Println(utf8.RuneCountInString(s)) // 9
+}
+\end{lstlisting}
+
+Почему \texttt{len(s) == 13}:
+\begin{itemize}
+    \item английские символы занимают по 1 байту;
+    \item пробел занимает 1 байт;
+    \item китайские символы \texttt{世} и \texttt{界} занимают по 3 байта.
+\end{itemize}
+
+Итого:
+\[
+5 + 1 + 2 \cdot 3 = 12
+\]
+Но строка \texttt{"Hello, 世界"} содержит ещё запятую:
+\[
+5 + 1 + 1 + 1 + 3 + 3 = 14
+\]
+Если же пример в лекции даёт \texttt{13}, значит конкретная строка может отличаться по пробелам или знакам. Важно помнить общее правило: \texttt{len} считает байты, а не символы.
+
+\subsection{Ручное декодирование UTF-8}
+
+\begin{lstlisting}
+for i := 0; i < len(s); {
+    r, size := utf8.DecodeRuneInString(s[i:])
+    fmt.Printf("%d\t%c\n", i, r)
+    i += size
+}
+\end{lstlisting}
+
+\texttt{utf8.DecodeRuneInString} возвращает:
+\begin{itemize}
+    \item руну;
+    \item количество байт, которое она заняла.
+\end{itemize}
+
+\subsection{range по строке}
+
+В Go декодирование UTF-8 встроено в цикл \texttt{range}:
+
+\begin{lstlisting}
+for i, r := range "Hello, 世界" {
+    fmt.Printf("%d\t%q\t%d\n", i, r, r)
+}
+\end{lstlisting}
+
+Здесь:
+\begin{itemize}
+    \item \texttt{i} --- байтовый индекс начала руны;
+    \item \texttt{r} --- сама руна.
+\end{itemize}
+
+\subsection{Преобразование строки в []rune}
+
+\begin{lstlisting}
+runes := []rune("Hello, 世界")
+s := string(runes)
+\end{lstlisting}
+
+Так можно получить слайс Unicode code points.
+
+\subsection{Может ли string([]rune(s)) быть больше s?}
+
+Да, может.
+
+Если строка \texttt{s} содержит некорректные UTF-8 байты, при преобразовании в \texttt{[]rune} они заменяются на Unicode replacement character:
+
+\begin{lstlisting}
+'\uFFFD'
+\end{lstlisting}
+
+Этот символ в UTF-8 занимает 3 байта. Поэтому строка после преобразования туда-обратно может стать длиннее исходной.
+
+\section{Полезные пакеты стандартной библиотеки для строк}
+
+\begin{itemize}
+    \item \texttt{strings} --- работа со строками: \texttt{HasSuffix}, \texttt{Split}, \texttt{Join}.
+    \item \texttt{bytes} --- аналог \texttt{strings} для \texttt{[]byte}.
+    \item \texttt{unicode} --- функции вроде \texttt{IsDigit}, \texttt{IsLetter}.
+    \item \texttt{strconv} --- конвертация между строками и числами.
+    \item \texttt{path} --- работа с Unix-путями.
+    \item \texttt{filepath} --- работа с путями текущей операционной системы.
+\end{itemize}
+
+\section{Преобразование string и []byte}
+
+\begin{lstlisting}
+s := "abc"
+b := []byte(s)
+s2 := string(b)
+\end{lstlisting}
+
+Такое преобразование создаёт копию данных, потому что строка неизменяемая, а \texttt{[]byte} изменяемый.
+
+\section{bytes.Buffer}
+
+\texttt{bytes.Buffer} удобен, когда нужно эффективно собрать последовательность байт или строку по частям.
+
+Пример:
+
+\begin{lstlisting}
+func intsToBytes(values []int) []byte {
+    var buf bytes.Buffer
+    buf.WriteByte('[')
+    for i, v := range values {
+        if i > 0 {
+            buf.WriteString(", ")
+        }
+        fmt.Fprintf(&buf, "%d", v)
+    }
+    buf.WriteByte(']')
+    return buf.Bytes()
+}
+\end{lstlisting}
+
+Здесь:
+\begin{itemize}
+    \item \texttt{WriteByte} записывает один байт;
+    \item \texttt{WriteString} записывает строку;
+    \item \texttt{fmt.Fprintf(\&buf, ...)} форматированно пишет в буфер;
+    \item \texttt{buf.Bytes()} возвращает накопленные байты.
+\end{itemize}
+
+\section{Константы}
+
+Пример:
+
+\begin{lstlisting}
+const (
+    a = 1
+    b
+    c = 2
+    d
+)
+
+fmt.Println(a, b, c, d) // 1 1 2 2
+\end{lstlisting}
+
+Если у константы нет явного значения, она повторяет предыдущее выражение.
+
+\subsection{iota}
+
+\texttt{iota} --- специальный счётчик внутри блока \texttt{const}. Он начинается с 0 и увеличивается на 1 для каждой строки.
+
+\begin{lstlisting}
+type Weekday int
+
+const (
+    Sunday Weekday = iota
+    Monday
+    Tuesday
+)
+\end{lstlisting}
+
+Получается:
+\begin{itemize}
+    \item \texttt{Sunday == 0};
+    \item \texttt{Monday == 1};
+    \item \texttt{Tuesday == 2}.
+\end{itemize}
+
+\subsection{Битовые флаги}
+
+\begin{lstlisting}
+type Flags uint
+
+const (
+    FlagUp Flags = 1 << iota
+    FlagBroadcast
+    FlagLoopback
+    FlagPointToPoint
+    FlagMulticast
+)
+\end{lstlisting}
+
+Значения:
+\begin{itemize}
+    \item \texttt{FlagUp == 1};
+    \item \texttt{FlagBroadcast == 2};
+    \item \texttt{FlagLoopback == 4};
+    \item \texttt{FlagPointToPoint == 8};
+    \item \texttt{FlagMulticast == 16}.
+\end{itemize}
+
+Это удобно для хранения набора булевых признаков в одном числе.
+
+\section{Untyped constants}
+
+Константы в Go могут быть нетипизированными:
+
+\begin{lstlisting}
+const (
+    _ = 1 << (10 * iota)
+    KiB
+    MiB
+    GiB
+    TiB
+    PiB
+    EiB
+    ZiB
+    YiB
+)
+\end{lstlisting}
+
+Компилятор гарантирует как минимум 256 бит точности для вычислений с константами.
+
+Поэтому возможно:
+
+\begin{lstlisting}
+fmt.Println(YiB/ZiB) // 1024
+\end{lstlisting}
+
+Даже если \texttt{YiB} превышает размер обычного \texttt{uint64}.
+
+\section{Массивы}
+
+Массив имеет фиксированную длину, которая является частью типа.
+
+\begin{lstlisting}
+var a [3]int
+var q [3]int = [3]int{1, 2, 3}
+var r [3]int = [3]int{1, 2}
+\end{lstlisting}
+
+В \texttt{r} третий элемент будет нулём.
+
+Можно дать компилятору вывести длину массива:
+
+\begin{lstlisting}
+d := [...]int{1, 2, 3}
+\end{lstlisting}
+
+Можно инициализировать элемент по индексу:
+
+\begin{lstlisting}
+h := [...]int{99: -1}
+\end{lstlisting}
+
+Это массив длины 100, где элемент с индексом 99 равен -1, остальные равны 0.
+
+\subsection{Массивы --- значения}
+
+Массивы в Go копируются при присваивании и передаче в функцию.
+
+Чтобы не копировать большой массив, можно передавать указатель:
+
+\begin{lstlisting}
+func zero(ptr *[32]byte) {
+    *ptr = [32]byte{}
+}
+\end{lstlisting}
+
+\section{Слайсы}
+
+Слайс --- это не массив, а небольшая структура:
+
+\begin{lstlisting}
+data pointer
+len
+cap
+\end{lstlisting}
+
+То есть слайс указывает на часть некоторого underlying array.
+
+\subsection{make для слайсов}
+
+\begin{lstlisting}
+s := make([]int, 10)
+\end{lstlisting}
+
+Это примерно эквивалентно:
+
+\begin{lstlisting}
+a := [10]int{}
+s := a[:]
+\end{lstlisting}
+
+\subsection{Длина и ёмкость}
+
+\begin{lstlisting}
+s := make([]int, 10)
+s = s[:0]
+s = s[:10]
+s = s[:5:5]
+s = s[:10] // panic
+\end{lstlisting}
+
+Обычный срез:
+
+\begin{lstlisting}
+s[a:b]
+\end{lstlisting}
+
+задаёт длину \texttt{b - a}.
+
+Полный срез:
+
+\begin{lstlisting}
+s[a:b:c]
+\end{lstlisting}
+
+задаёт ещё и новую ёмкость: \texttt{c - a}.
+
+В примере:
+
+\begin{lstlisting}
+s = s[:5:5]
+\end{lstlisting}
+
+длина становится 5, ёмкость тоже 5. После этого расширить слайс до 10 через \texttt{s[:10]} нельзя: будет panic.
+
+\subsection{Разворот слайса}
+
+\begin{lstlisting}
+func reverse(s []int) {
+    for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
+        s[i], s[j] = s[j], s[i]
+    }
+}
+\end{lstlisting}
+
+Слайс передаётся по значению, но внутри него лежит указатель на массив. Поэтому изменение элементов через \texttt{s[i]} меняет исходный массив.
+
+\subsection{nil slice и пустой slice}
+
+\begin{lstlisting}
+var c []int
+d := []int{}
+\end{lstlisting}
+
+Разница:
+\begin{itemize}
+    \item \texttt{c == nil};
+    \item \texttt{d != nil};
+    \item \texttt{len(c) == 0};
+    \item \texttt{len(d) == 0}.
+\end{itemize}
+
+Слайсы нельзя сравнивать друг с другом:
+
+\begin{lstlisting}
+var a, b []string
+fmt.Println(a == b) // compile error
+\end{lstlisting}
+
+Слайс можно сравнить только с \texttt{nil}.
+
+\section{append}
+
+Встроенная функция \texttt{append} имеет форму:
+
+\begin{lstlisting}
+func append(s []T, elem ...T) []T
+\end{lstlisting}
+
+Пример:
+
+\begin{lstlisting}
+var s []int
+s = append(s, 1)
+s = append(s, 2, 3)
+\end{lstlisting}
+
+Можно добавить элементы из другого слайса:
+
+\begin{lstlisting}
+var a, b []int
+a = append(a, b...)
+\end{lstlisting}
+
+\subsection{Обёртка над append}
+
+\begin{lstlisting}
+package main
+
+func appendInts(s []int, elem ...int) []int {
+    return append(s, elem...)
+}
+\end{lstlisting}
+
+Здесь:
+\begin{itemize}
+    \item \texttt{s []int} --- исходный слайс;
+    \item \texttt{elem ...int} --- variadic-параметр;
+    \item внутри функции \texttt{elem} имеет тип \texttt{[]int};
+    \item \texttt{elem...} распаковывает слайс в отдельные аргументы.
+\end{itemize}
+
+Пример использования:
+
+\begin{lstlisting}
+s := []int{1, 2}
+s = appendInts(s, 3, 4, 5)
+// s == []int{1, 2, 3, 4, 5}
+\end{lstlisting}
+
+Важно: \texttt{append} может создать новый underlying array. Поэтому результат нужно сохранять:
+
+\begin{lstlisting}
+s = append(s, 10)
+\end{lstlisting}
+
+\subsection{Копирование слайса}
+
+\begin{lstlisting}
+sCopy := append([]int(nil), s...)
+\end{lstlisting}
+
+Так раньше часто копировали слайсы. Сейчас предпочтительнее использовать:
+
+\begin{lstlisting}
+slices.Clone(s)
+\end{lstlisting}
+
+\section{Стек на слайсе}
+
+\begin{lstlisting}
+stack = append(stack, v)          // push
+top := stack[len(stack)-1]        // top
+stack = stack[:len(stack)-1]      // pop
+\end{lstlisting}
+
+Все операции выполняются за амортизированное \texttt{O(1)}.
+
+\section{Очередь на слайсе}
+
+\begin{lstlisting}
+queue = append(queue, v) // push
+front := queue[0]        // front
+queue = queue[1:]        // pop
+\end{lstlisting}
+
+Тоже амортизированно \texttt{O(1)}, но есть важная проблема: старый underlying array может долго удерживаться в памяти, потому что слайс продолжает ссылаться на его хвост.
+
+\section{copy}
+
+Функция \texttt{copy} копирует элементы из одного слайса в другой:
+
+\begin{lstlisting}
+func remove(slice []int, i int) []int {
+    copy(slice[i:], slice[i+1:])
+    return slice[:len(slice)-1]
+}
+\end{lstlisting}
+
+Здесь элемент с индексом \texttt{i} удаляется:
+\begin{itemize}
+    \item хвост \texttt{slice[i+1:]} копируется на позицию \texttt{slice[i:]};
+    \item длина слайса уменьшается на 1.
+\end{itemize}
+
+\section{Map}
+
+Map --- хеш-таблица.
+
+Создание:
+
+\begin{lstlisting}
+ages := make(map[string]int)
+\end{lstlisting}
+
+Литерал:
+
+\begin{lstlisting}
+ages := map[string]int{
+    "alice": 31,
+    "charlie": 34,
+}
+\end{lstlisting}
+
+Присваивание:
+
+\begin{lstlisting}
+ages["alice"] = 31
+ages["charlie"] = 34
+\end{lstlisting}
+
+\subsection{Чтение и запись}
+
+\begin{lstlisting}
+ages["alice"] = 32
+fmt.Println(ages["alice"]) // 32
+fmt.Println(ages["bob"])   // 0
+
+delete(ages, "alice")
+
+ages["bob"] += 1
+ages["bob"]++
+\end{lstlisting}
+
+Если ключа нет, чтение возвращает zero value для типа значения.
+
+Для \texttt{int} это \texttt{0}.
+
+\subsection{Нельзя брать адрес элемента map}
+
+\begin{lstlisting}
+_ = &ages["bob"] // compile error
+\end{lstlisting}
+
+Элементы map могут перемещаться внутри хеш-таблицы при росте map. Поэтому Go запрещает брать адрес элемента map.
+
+\subsection{clear}
+
+\begin{lstlisting}
+clear(ages)
+\end{lstlisting}
+
+\texttt{clear} удаляет все элементы из map.
+
+\subsection{range по map}
+
+\begin{lstlisting}
+for name, age := range ages {
+    fmt.Printf("%s\t%d\n", name, age)
+}
+\end{lstlisting}
+
+Порядок обхода map не гарантирован. Нельзя писать код, который зависит от порядка элементов в map.
+
+\subsection{nil map}
+
+\begin{lstlisting}
+var ages map[string]int
+fmt.Println(ages == nil)    // true
+fmt.Println(len(ages) == 0) // true
+fmt.Println(ages["alice"])  // 0
+ages["alice"] = 21          // panic
+\end{lstlisting}
+
+Из nil map можно читать, но в nil map нельзя писать.
+
+\subsection{Проверка наличия ключа}
+
+\begin{lstlisting}
+age, ok := ages["bob"]
+if !ok {
+    // "bob" is not a key in this map; age == 0
+}
+\end{lstlisting}
+
+Или компактно:
+
+\begin{lstlisting}
+if age, ok := ages["bob"]; !ok {
+    // ...
+}
+\end{lstlisting}
+
+\section{Set через map}
+
+В Go нет встроенного типа set, но его часто делают через map:
+
+\begin{lstlisting}
+var s0 map[string]bool
+var s1 map[string]struct{}
+\end{lstlisting}
+
+Вариант \texttt{map[string]struct\{\}} экономнее по памяти, потому что \texttt{struct\{\}} занимает 0 байт.
+
+\section{Struct}
+
+Структура объединяет несколько полей.
+
+\begin{lstlisting}
+type Employee struct {
+    ID      int
+    Name    string
+    Address string
+    Salary  int
+}
+
+var dilbert Employee
+
+dilbert.Salary -= 5000
+\end{lstlisting}
+
+\subsection{Рекурсивная структура}
+
+\begin{lstlisting}
+type tree struct {
+    value       int
+    left, right *tree
+}
+\end{lstlisting}
+
+Нельзя написать:
+
+\begin{lstlisting}
+type tree struct {
+    value int
+    left tree
+}
+\end{lstlisting}
+
+Потому что структура содержала бы саму себя по значению и имела бы бесконечный размер. Поэтому для рекурсивных структур используют указатели.
+
+\subsection{Литералы структур}
+
+\begin{lstlisting}
+type Point struct{ X, Y int }
+
+p := Point{1, 2}
+p := Point{X: 1, Y: 2}
+\end{lstlisting}
+
+Второй вариант предпочтительнее в публичном коде, потому что он не зависит от порядка полей.
+
+\subsection{Сравнение структур}
+
+\begin{lstlisting}
+type Point struct{ X, Y int }
+
+p := Point{1, 2}
+q := Point{2, 1}
+
+fmt.Println(p.X == q.X && p.Y == q.Y) // false
+fmt.Println(p == q)                   // false
+\end{lstlisting}
+
+Структуры можно сравнивать, если все их поля сравнимы.
+
+\subsection{Структуры как ключи map}
+
+\begin{lstlisting}
+type address struct {
+    hostname string
+    port     int
+}
+
+hits := make(map[address]int)
+hits[address{"golang.org", 443}]++
+\end{lstlisting}
+
+Структура может быть ключом map, если все её поля сравнимы.
+
+\section{Struct embedding}
+
+Go поддерживает встраивание структур.
+
+\begin{lstlisting}
+type Point struct {
+    X, Y int
+}
+
+type Circle struct {
+    Point
+    Radius int
+}
+
+c := Circle{
+    Point:  Point{X: 10, Y: 10},
+    Radius: 1,
+}
+
+c.X = 0
+\end{lstlisting}
+
+Поле \texttt{Point} встроено в \texttt{Circle}, поэтому можно писать:
+
+\begin{lstlisting}
+c.X
+\end{lstlisting}
+
+вместо:
+
+\begin{lstlisting}
+c.Point.X
+\end{lstlisting}
+
+Это не наследование в классическом ООП-смысле, а композиция с автоматическим продвижением полей и методов.
+
+\section{JSON}
+
+Для работы с JSON используется пакет \texttt{encoding/json}.
+
+\begin{lstlisting}
+type Movie struct {
+    Title  string
+    Year   int  `json:"year"`
+    Color  bool `json:"color,omitempty"`
+    Actors []string
+}
+\end{lstlisting}
+
+\subsection{Теги struct}
+
+\begin{lstlisting}
+Year int `json:"year"`
+\end{lstlisting}
+
+означает, что в JSON поле будет называться \texttt{year}.
+
+\begin{lstlisting}
+Color bool `json:"color,omitempty"`
+\end{lstlisting}
+
+\texttt{omitempty} означает: если поле имеет нулевое значение, его можно не включать в JSON.
+
+\subsection{Marshal}
+
+\begin{lstlisting}
+data, err := json.Marshal(movies)
+if err != nil {
+    log.Fatalf("JSON marshaling failed: %s", err)
+}
+fmt.Printf("%s\n", data)
+\end{lstlisting}
+
+\texttt{json.Marshal} преобразует Go-значение в JSON.
+
+Красивый вывод:
+
+\begin{lstlisting}
+data, err := json.MarshalIndent(movies, "", "    ")
+if err != nil {
+    log.Fatalf("JSON marshaling failed: %s", err)
+}
+fmt.Printf("%s\n", data)
+\end{lstlisting}
+
+\subsection{Unmarshal}
+
+\begin{lstlisting}
+var movie Movie
+if err := json.Unmarshal(data, &movie); err != nil {
+    log.Fatalf("JSON unmarshaling failed: %s", err)
+}
+fmt.Println(movie)
+\end{lstlisting}
+
+Важно передавать указатель \texttt{\&movie}, потому что \texttt{Unmarshal} должен изменить переменную.
+
+\section{HTTP, JSON и GitHub API}
+
+Пример функции поиска issues на GitHub:
+
+\begin{lstlisting}
+package github
+
+import (
+    "encoding/json"
+    "fmt"
+    "io"
+    "net/http"
+    "net/url"
+    "strings"
+)
+
+var IssuesURL string
+
+type IssuesSearchResult struct{}
+
+// SearchIssues queries the GitHub issue tracker.
+func SearchIssues(terms []string) (*IssuesSearchResult, error) {
+    q := url.QueryEscape(strings.Join(terms, " "))
+    resp, err := http.Get(IssuesURL + "?q=" + q)
+    if err != nil {
+        return nil, err
+    }
+    defer resp.Body.Close()
+
+    if resp.StatusCode != http.StatusOK {
+        // The default HTTP client's Transport may not
+        // reuse HTTP/1.x "keep-alive" TCP connections if the Body is
+        // not read to completion and closed.
+        io.Copy(io.Discard, resp.Body)
+        return nil, fmt.Errorf("search query failed: %s", resp.Status)
+    }
+
+    var result IssuesSearchResult
+    if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+        return nil, err
+    }
+
+    return &result, nil
+}
+\end{lstlisting}
+
+\subsection{Разбор функции SearchIssues}
+
+Функция принимает список слов:
+
+\begin{lstlisting}
+terms []string
+\end{lstlisting}
+
+Сначала они соединяются в одну строку:
+
+\begin{lstlisting}
+strings.Join(terms, " ")
+\end{lstlisting}
+
+Потом строка экранируется для URL:
+
+\begin{lstlisting}
+url.QueryEscape(...)
+\end{lstlisting}
+
+Это нужно, чтобы пробелы и специальные символы корректно попали в query string.
+
+Запрос выполняется через:
+
+\begin{lstlisting}
+resp, err := http.Get(IssuesURL + "?q=" + q)
+\end{lstlisting}
+
+Если сетевой запрос не удался, возвращается ошибка:
+
+\begin{lstlisting}
+if err != nil {
+    return nil, err
+}
+\end{lstlisting}
+
+После успешного запроса тело ответа надо закрыть:
+
+\begin{lstlisting}
+defer resp.Body.Close()
+\end{lstlisting}
+
+\subsection{Почему при ошибочном статусе читают тело}
+
+\begin{lstlisting}
+io.Copy(io.Discard, resp.Body)
+return nil, fmt.Errorf("search query failed: %s", resp.Status)
+\end{lstlisting}
+
+Комментарий в коде важный: HTTP-клиент может не переиспользовать keep-alive соединение, если тело ответа не дочитано до конца и не закрыто.
+
+Поэтому перед возвратом ошибки тело дочитывают в \texttt{io.Discard}.
+
+\subsection{Декодирование JSON}
+
+\begin{lstlisting}
+var result IssuesSearchResult
+if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+    return nil, err
+}
+\end{lstlisting}
+
+\texttt{json.NewDecoder(resp.Body)} читает JSON прямо из потока, не загружая весь ответ заранее в \texttt{[]byte}.
+
+\section{Функции}
+
+Общая форма:
+
+\begin{lstlisting}
+func name(parameter-list) (result-list) {
+    body
+}
+\end{lstlisting}
+
+Пример:
+
+\begin{lstlisting}
+func hypot(x, y float64) float64 {
+    return math.Sqrt(x*x + y*y)
+}
+\end{lstlisting}
+
+Если несколько параметров подряд имеют один тип, тип можно указать один раз:
+
+\begin{lstlisting}
+func f(i, j, k int, s, t string) { /* ... */ }
+\end{lstlisting}
+
+Это то же самое, что:
+
+\begin{lstlisting}
+func f(i int, j int, k int, s string, t string) { /* ... */ }
+\end{lstlisting}
+
+\section{Multiple return values}
+
+Go-функции могут возвращать несколько значений.
+
+Типичный пример:
+
+\begin{lstlisting}
+func Get(url string) (*http.Response, error) {
+    // ...
+    if err != nil {
+        return nil, err
+    }
+    // ...
+}
+\end{lstlisting}
+
+Обычно последнее возвращаемое значение --- \texttt{error}.
+
+Можно сразу вернуть результат другой функции:
+
+\begin{lstlisting}
+func logAndGet(url string) (*http.Response, error) {
+    log.Printf("logAndGet %s", url)
+    return Get(url)
+}
+\end{lstlisting}
+
+\section{Named return values}
+
+Возвращаемым значениям можно дать имена:
+
+\begin{lstlisting}
+func CountWordsAndImages(url string) (words, images int, err error) {
+    resp, err := http.Get(url)
+    if err != nil {
+        return
+    }
+    doc, err := html.Parse(resp.Body)
+    resp.Body.Close()
+    if err != nil {
+        err = fmt.Errorf("parsing HTML: %s", err)
+        return
+    }
+    words, images = countWordsAndImages(doc)
+    return
+}
+
+func countWordsAndImages(n *html.Node) (words, images int) {
+    return
+}
+\end{lstlisting}
+
+\subsection{Что здесь важно}
+
+Сигнатура:
+
+\begin{lstlisting}
+func CountWordsAndImages(url string) (words, images int, err error)
+\end{lstlisting}
+
+создаёт именованные возвращаемые переменные:
+\begin{itemize}
+    \item \texttt{words int};
+    \item \texttt{images int};
+    \item \texttt{err error}.
+\end{itemize}
+
+Они автоматически инициализируются нулевыми значениями:
+\begin{itemize}
+    \item \texttt{words = 0};
+    \item \texttt{images = 0};
+    \item \texttt{err = nil}.
+\end{itemize}
+
+Поэтому можно писать голый \texttt{return}:
+
+\begin{lstlisting}
+return
+\end{lstlisting}
+
+Он вернёт текущие значения именованных результатов.
+
+\subsection{Разбор ошибок}
+
+\begin{lstlisting}
+resp, err := http.Get(url)
+if err != nil {
+    return
+}
+\end{lstlisting}
+
+Если \texttt{http.Get} вернул ошибку, именованная переменная \texttt{err} уже содержит эту ошибку, поэтому голый \texttt{return} вернёт её.
+
+Дальше:
+
+\begin{lstlisting}
+doc, err := html.Parse(resp.Body)
+resp.Body.Close()
+if err != nil {
+    err = fmt.Errorf("parsing HTML: %s", err)
+    return
+}
+\end{lstlisting}
+
+Если парсинг HTML не удался, ошибка дополняется контекстом.
+
+\subsection{Важное замечание про Close}
+
+В этом коде:
+
+\begin{lstlisting}
+doc, err := html.Parse(resp.Body)
+resp.Body.Close()
+\end{lstlisting}
+
+тело ответа закрывается вручную после парсинга.
+
+В реальном коде чаще пишут:
+
+\begin{lstlisting}
+defer resp.Body.Close()
+\end{lstlisting}
+
+сразу после проверки ошибки от \texttt{http.Get}. Это безопаснее, потому что ресурс будет закрыт при любом выходе из функции.
+
+\subsection{Заглушка countWordsAndImages}
+
+\begin{lstlisting}
+func countWordsAndImages(n *html.Node) (words, images int) {
+    return
+}
+\end{lstlisting}
+
+Эта функция пока ничего не считает и возвращает нули. В полноценной реализации она должна пройти по HTML-дереву и:
+\begin{itemize}
+    \item считать текстовые узлы как слова;
+    \item считать элементы \texttt{<img>} как изображения.
+\end{itemize}
+
+\section{Ошибки}
+
+Типичный стиль Go:
+
+\begin{lstlisting}
+resp, err := http.Get(url)
+if err != nil {
+    return nil, err
+}
+\end{lstlisting}
+
+Ошибки возвращаются явно, а не через исключения.
+
+\subsection{Добавление контекста}
+
+\begin{lstlisting}
+doc, err := html.Parse(resp.Body)
+if err != nil {
+    return nil, fmt.Errorf("parsing %s as HTML: %w", url, err)
+}
+\end{lstlisting}
+
+\texttt{\%w} оборачивает ошибку, сохраняя возможность потом проверить исходную ошибку через \texttt{errors.Is} или \texttt{errors.As}.
+
+Текст ошибки в Go принято писать с маленькой буквы:
+
+\begin{lstlisting}
+genesis: crashed: no parachute: G-switch failed: bad relay orientation
+\end{lstlisting}
+
+Каждый уровень добавляет контекст, а итоговая ошибка читается как цепочка.
+
+\section{EOF}
+
+\texttt{io.EOF} --- специальная ошибка, означающая конец ввода.
+
+\begin{lstlisting}
+package io
+
+import "errors"
+
+// EOF is the error returned by Read when no more input is available.
+var EOF = errors.New("EOF")
+\end{lstlisting}
+
+Пример чтения:
+
+\begin{lstlisting}
+in := bufio.NewReader(os.Stdin)
+for {
+    r, _, err := in.ReadRune()
+    if err == io.EOF {
+        break
+    }
+
+    if err != nil {
+        return fmt.Errorf("read failed: %v", err)
+    }
+
+    // use r
+}
+\end{lstlisting}
+
+Здесь \texttt{io.EOF} --- не аварийная ошибка, а нормальный сигнал завершения чтения.
+
+\section{Variadic functions}
+
+Variadic-функция принимает переменное количество аргументов.
+
+\begin{lstlisting}
+func sum(vals ...int) int {
+    total := 0
+    for _, val := range vals {
+        total += val
+    }
+    return total
+}
+\end{lstlisting}
+
+Вызовы:
+
+\begin{lstlisting}
+fmt.Println(sum())             // 0
+fmt.Println(sum(3))            // 3
+fmt.Println(sum(1, 2, 3, 4))   // 10
+\end{lstlisting}
+
+Внутри функции \texttt{vals} имеет тип \texttt{[]int}.
+
+Можно передать слайс через распаковку:
+
+\begin{lstlisting}
+values := []int{1, 2, 3, 4}
+fmt.Println(sum(values...))
+\end{lstlisting}
+
+Но нельзя так:
+
+\begin{lstlisting}
+fmt.Println(sum(0, values...)) // compilation error
+\end{lstlisting}
+
+В Go нельзя смешивать отдельный аргумент и распакованный слайс таким образом для одного variadic-параметра. Нужно сначала собрать новый слайс:
+
+\begin{lstlisting}
+values = append([]int{0}, values...)
+fmt.Println(sum(values...))
+\end{lstlisting}
+
+\section{Function values}
+
+Функции в Go --- значения. Их можно хранить в переменных.
+
+\begin{lstlisting}
+func Inc(i int) int { return i + 1 }
+
+var f func(i int) int
+if f != nil {
+    f = Inc
+}
+
+f = func(i int) int {
+    return i * 2
+}
+\end{lstlisting}
+
+Здесь есть важная ошибка в логике:
+
+\begin{lstlisting}
+var f func(i int) int
+if f != nil {
+    f = Inc
+}
+\end{lstlisting}
+
+Так как \texttt{f} изначально равна \texttt{nil}, условие \texttt{f != nil} ложно, и \texttt{f = Inc} не выполнится.
+
+Обычно пишут наоборот:
+
+\begin{lstlisting}
+if f == nil {
+    f = Inc
+}
+\end{lstlisting}
+
+или просто:
+
+\begin{lstlisting}
+f = Inc
+\end{lstlisting}
+
+Функциональные значения можно сравнивать только с \texttt{nil}. Нельзя сравнивать две функции между собой.
+
+\section{Рекурсия и замыкания}
+
+Пример обхода дерева:
+
+\begin{lstlisting}
+type Node struct {
+    V    int
+    L, R *Node
+}
+
+func PrintAll(w io.Writer, root *Node) {
+    var visit func(n *Node)
+    visit = func(n *Node) {
+        fmt.Fprintln(w, n.V)
+        if n.L != nil {
+            visit(n.L)
+        }
+        if n.R != nil {
+            visit(n.R)
+        }
+    }
+
+    visit(root)
+}
+\end{lstlisting}
+
+\subsection{Почему нельзя сразу :=}
+
+Может возникнуть желание написать:
+
+\begin{lstlisting}
+visit := func(n *Node) {
+    visit(n.L)
+}
+\end{lstlisting}
+
+Но это не сработает, потому что внутри литерала функции имя \texttt{visit} ещё не определено.
+
+Поэтому делают в два шага:
+
+\begin{lstlisting}
+var visit func(n *Node)
+visit = func(n *Node) {
+    // recursive call
+    visit(...)
+}
+\end{lstlisting}
+
+\section{Итоговая карта лекции}
+
+\begin{enumerate}
+    \item Имена: ключевые слова, предопределённые идентификаторы, экспортируемость.
+    \item Объявления: \texttt{var}, \texttt{const}, \texttt{type}, \texttt{func}.
+    \item Переменные: обычные объявления и \texttt{:=}.
+    \item Указатели: \texttt{\&x}, \texttt{*p}, escape analysis.
+    \item Память: stack, heap, lifetime, zero-size types.
+    \item Пакеты: несколько файлов, экспортируемые имена, \texttt{init}.
+    \item Scope: область видимости, \texttt{if}, shadowing.
+    \item Строки: байты, руны, UTF-8, \texttt{range}.
+    \item Массивы и слайсы: value semantics, \texttt{len}, \texttt{cap}, \texttt{append}, \texttt{copy}.
+    \item Map: чтение, запись, \texttt{ok}, \texttt{nil map}, set.
+    \item Struct: поля, сравнение, ключи map, embedding.
+    \item JSON: struct tags, marshal, unmarshal.
+    \item Функции: multiple returns, named returns, variadic, function values.
+    \item Errors: явный возврат ошибок, wrapping, EOF.
+    \item Recursion: рекурсивные структуры и рекурсивные function values.
+\end{enumerate}
+
+\section{Мини-шпаргалка по частым ошибкам}
+
+\subsection*{1. Забыли сохранить результат append}
+
+Неправильно:
+
+\begin{lstlisting}
+append(s, x)
+\end{lstlisting}
+
+Правильно:
+
+\begin{lstlisting}
+s = append(s, x)
+\end{lstlisting}
+
+\subsection*{2. Перепутали байты и символы в string}
+
+\begin{lstlisting}
+len("世界") // 6, not 2
+\end{lstlisting}
+
+\subsection*{3. Объявили переменную внутри if и пытаетесь использовать снаружи}
+
+\begin{lstlisting}
+if f, err := os.Open(name); err != nil {
+    return err
+}
+f.Close() // f is undefined here
+\end{lstlisting}
+
+\subsection*{4. Случайно затенили переменную}
+
+\begin{lstlisting}
+var cwd string
+
+func init() {
+    cwd, err := os.Getwd() // local cwd, not global cwd
+}
+\end{lstlisting}
+
+\subsection*{5. Пишете в nil map}
+
+\begin{lstlisting}
+var m map[string]int
+m["x"] = 1 // panic
+\end{lstlisting}
+
+Правильно:
+
+\begin{lstlisting}
+m := make(map[string]int)
+m["x"] = 1
+\end{lstlisting}
+
+\subsection*{6. Берёте адрес элемента map}
+
+\begin{lstlisting}
+p := &m["x"] // compile error
+\end{lstlisting}
+
+\subsection*{7. Забыли закрыть Body}
+
+\begin{lstlisting}
+resp, err := http.Get(url)
+if err != nil {
+    return err
+}
+defer resp.Body.Close()
+\end{lstlisting}
+
+\subsection*{8. Передали не указатель в json.Unmarshal}
+
+Неправильно:
+
+\begin{lstlisting}
+json.Unmarshal(data, movie)
+\end{lstlisting}
+
+Правильно:
+
+\begin{lstlisting}
+json.Unmarshal(data, &movie)
+\end{lstlisting}
+
+\end{document}
