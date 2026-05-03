@@ -1,0 +1,1649 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setdefaultlanguage{russian}
+\setotherlanguage{english}
+\setmainfont{DejaVu Serif}
+\setsansfont{DejaVu Sans}
+\setmonofont{DejaVu Sans Mono}
+
+\usepackage{geometry}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{amsmath,amssymb}
+\usepackage{longtable}
+\usepackage{bookmark}
+\usepackage{microtype}
+
+\geometry{margin=2cm}
+\hypersetup{unicode=true,colorlinks=true,linkcolor=blue,urlcolor=blue}
+\setlist{nosep,leftmargin=1.2cm}
+
+\definecolor{codegray}{RGB}{247,247,247}
+\definecolor{keywordblue}{RGB}{0,70,140}
+\definecolor{commentgreen}{RGB}{0,120,80}
+\definecolor{stringred}{RGB}{160,40,40}
+
+\lstdefinelanguage{Go}{
+  morekeywords={break,default,func,interface,select,case,defer,go,map,struct,chan,else,goto,package,switch,const,fallthrough,if,range,type,continue,for,import,return,var},
+  sensitive=true,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]",
+  morestring=[b]`,
+}
+
+\lstdefinestyle{gostyle}{
+  language=Go,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{keywordblue}\bfseries,
+  commentstyle=\color{commentgreen},
+  stringstyle=\color{stringred},
+  backgroundcolor=\color{codegray},
+  frame=single,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  tabsize=4,
+  upquote=true
+}
+\lstdefinestyle{bashstyle}{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{codegray},
+  frame=single,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  tabsize=4,
+  upquote=true
+}
+\lstset{style=gostyle}
+
+\title{Go: горутины и каналы\\Лекция 4 --- подробный конспект}
+\author{По материалам лекции Фёдора Короткого}
+\date{}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Общая идея лекции}
+
+Эта лекция посвящена конкурентному программированию в Go. Главные инструменты:
+\begin{itemize}
+    \item \textbf{горутины} --- лёгкие потоки выполнения;
+    \item \textbf{каналы} --- типизированные очереди для общения между горутинами;
+    \item \textbf{select} --- ожидание нескольких каналов одновременно;
+    \item \textbf{close(done)} --- распространённый способ сообщить многим горутинам об отмене;
+    \item \textbf{sync.WaitGroup} --- ожидание группы горутин;
+    \item \textbf{buffered channel как semaphore} --- ограничение параллелизма.
+\end{itemize}
+
+Ключевая философия Go часто формулируется так: не общаться через разделяемую память, а разделять память через общение. На практике это означает, что вместо ручной синхронизации общих структур данных часто строят поток данных через каналы.
+
+\section{Горутины}
+
+Обычный вызов функции:
+
+\begin{lstlisting}
+f()    // call f(); wait for it to return
+\end{lstlisting}
+
+Вызов функции в новой горутине:
+
+\begin{lstlisting}
+go f() // create a new goroutine that calls f(); don't wait
+\end{lstlisting}
+
+Разница принципиальная:
+\begin{itemize}
+    \item \texttt{f()} блокирует текущую горутину до завершения функции;
+    \item \texttt{go f()} запускает функцию конкурентно и сразу продолжает выполнение текущего кода;
+    \item функция \texttt{main} не ждёт автоматически завершения остальных горутин;
+    \item если \texttt{main} завершилась, завершается вся программа.
+\end{itemize}
+
+\section{Spinner Example}
+
+Первый пример показывает, как запустить фоновую анимацию, пока основная горутина выполняет долгий расчёт.
+
+\begin{lstlisting}
+// Spinner displays an animation while computing the 45th Fibonacci number.
+package main
+
+import (
+    "fmt"
+    "time"
+)
+
+func main() {
+    go spinner(100 * time.Millisecond)
+    const n = 45
+    fibN := fib(n) // slow
+    fmt.Printf("\rFibonacci(%d) = %d\n", n, fibN)
+}
+
+func spinner(delay time.Duration) {
+    for {
+        for _, r := range `-\|/` {
+            fmt.Printf("\r%c", r)
+            time.Sleep(delay)
+        }
+    }
+}
+
+func fib(x int) int {
+    if x < 2 {
+        return x
+    }
+    return fib(x-1) + fib(x-2)
+}
+\end{lstlisting}
+
+Главная строка:
+
+\begin{lstlisting}
+go spinner(100 * time.Millisecond)
+\end{lstlisting}
+
+Она запускает \texttt{spinner} в отдельной горутине. Поэтому одновременно происходят две работы:
+
+\begin{center}
+\begin{tabular}{ll}
+main goroutine & считает \texttt{fib(45)} \\
+spinner goroutine & печатает анимацию в терминале
+\end{tabular}
+\end{center}
+
+Если бы мы написали просто \texttt{spinner(...)}, программа вошла бы в бесконечный цикл анимации и до вычисления Fibonacci не дошла бы.
+
+\subsection{Что делает spinner}
+
+\begin{lstlisting}
+for _, r := range `-\|/` {
+    fmt.Printf("\r%c", r)
+    time.Sleep(delay)
+}
+\end{lstlisting}
+
+\begin{itemize}
+    \item строка \verb|`-\|/`| содержит кадры анимации;
+    \item \texttt{\textbackslash r} возвращает курсор в начало текущей строки;
+    \item \texttt{time.Sleep(delay)} делает паузу между кадрами.
+\end{itemize}
+
+Функция \texttt{fib} специально неэффективна: рекурсивный \texttt{fib(45)} работает достаточно долго, чтобы анимация была заметна.
+
+\section{Clock Server: последовательный TCP-сервер}
+
+Следующий пример --- TCP-сервер, который каждую секунду отправляет клиенту текущее время.
+
+\begin{lstlisting}
+// Clock1 is a TCP server that periodically writes the time.
+package main
+
+import (
+    "io"
+    "log"
+    "net"
+    "time"
+)
+
+func main() {
+    listener, err := net.Listen("tcp", "localhost:8000")
+    if err != nil {
+        log.Fatal(err)
+    }
+    for {
+        conn, err := listener.Accept()
+        if err != nil {
+            log.Print(err) // e.g., connection aborted
+            continue
+        }
+        handleConn(conn) // handle one connection at a time
+    }
+}
+
+func handleConn(c net.Conn) {
+    defer c.Close()
+    for {
+        _, err := io.WriteString(c, time.Now().Format("15:04:05\n"))
+        if err != nil {
+            return // e.g., client disconnected
+        }
+        time.Sleep(1 * time.Second)
+    }
+}
+\end{lstlisting}
+
+Проверить сервер можно командой:
+
+\begin{lstlisting}[style=bashstyle]
+nc localhost 8000
+\end{lstlisting}
+
+\subsection{Разбор}
+
+\begin{itemize}
+    \item \texttt{net.Listen("tcp", "localhost:8000")} открывает TCP-сервер.
+    \item \texttt{listener.Accept()} ждёт новое подключение.
+    \item \texttt{handleConn(conn)} обслуживает подключение.
+    \item \texttt{defer c.Close()} закрывает соединение при выходе из функции.
+    \item \texttt{io.WriteString} пишет строку в соединение.
+\end{itemize}
+
+Go использует особый формат времени. Для часов, минут и секунд пишут эталонное время:
+
+\begin{lstlisting}
+time.Now().Format("15:04:05\n")
+\end{lstlisting}
+
+Недостаток версии: сервер обслуживает клиентов по одному. Пока первый клиент подключён, основной цикл не возвращается к \texttt{Accept()}.
+
+\section{Concurrent Clock Server}
+
+Чтобы сервер мог обслуживать несколько клиентов одновременно, достаточно заменить обычный вызов на запуск горутины:
+
+\begin{lstlisting}
+go handleConn(conn)
+\end{lstlisting}
+
+Полный код:
+
+\begin{lstlisting}
+// Clock1 is a TCP server that periodically writes the time.
+package main
+
+import (
+    "io"
+    "log"
+    "net"
+    "time"
+)
+
+func main() {
+    listener, err := net.Listen("tcp", "localhost:8000")
+    if err != nil {
+        log.Fatal(err)
+    }
+    for {
+        conn, err := listener.Accept()
+        if err != nil {
+            log.Print(err) // e.g., connection aborted
+            continue
+        }
+        go handleConn(conn)
+    }
+}
+
+func handleConn(c net.Conn) {
+    defer c.Close()
+    for {
+        _, err := io.WriteString(c, time.Now().Format("15:04:05\n"))
+        if err != nil {
+            return // e.g., client disconnected
+        }
+        time.Sleep(1 * time.Second)
+    }
+}
+\end{lstlisting}
+
+Теперь основная горутина сразу возвращается к \texttt{listener.Accept()}, а каждое соединение обслуживается независимо.
+
+\section{Каналы}
+
+Канал создаётся через \texttt{make}:
+
+\begin{lstlisting}
+ch := make(chan int)
+\end{lstlisting}
+
+Канал --- это reference type. Нулевое значение канала --- \texttt{nil}.
+
+Каналы поддерживают две основные операции:
+
+\begin{lstlisting}
+ch <- x  // send
+x = <-ch // receive and assign
+<-ch     // receive and discard result
+\end{lstlisting}
+
+\subsection{close}
+
+Канал можно закрыть:
+
+\begin{lstlisting}
+close(ch)
+\end{lstlisting}
+
+После закрытия:
+\begin{itemize}
+    \item отправка в закрытый канал вызывает panic;
+    \item получение из закрытого канала сначала возвращает уже отправленные значения;
+    \item когда значения закончились, получение возвращает zero value и \texttt{ok == false}.
+\end{itemize}
+
+\begin{lstlisting}
+close(ch)
+ch <- x // panic
+\end{lstlisting}
+
+Важно: обычно канал закрывает тот, кто отправляет в него значения.
+
+\section{Буферизация каналов}
+
+\begin{lstlisting}
+ch = make(chan int)    // unbuffered channel
+ch = make(chan int, 0) // unbuffered channel
+ch = make(chan int, 3) // buffered channel
+\end{lstlisting}
+
+Небуферизированный канал синхронизирует отправителя и получателя: отправка завершится только тогда, когда есть получатель.
+
+Буферизированный канал может хранить несколько значений без немедленного получателя.
+
+Важное отношение памяти: отправка значения по каналу \textit{happens-before} получения этого значения в другой горутине. То есть каналы являются не только средством передачи данных, но и средством синхронизации.
+
+\section{Netcat example}
+
+TCP-клиент, который одновременно читает из stdin и из TCP-соединения, требует горутину: \texttt{io.Copy} блокируется до конца копирования.
+
+\begin{lstlisting}
+// Netcat is a simple read/write client for TCP servers.
+package main
+
+import (
+    "io"
+    "log"
+    "net"
+    "os"
+)
+
+func main() {
+    conn, err := net.Dial("tcp", "localhost:8000")
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    done := make(chan struct{})
+    go func() {
+        _, _ = io.Copy(os.Stdout, conn)
+        done <- struct{}{}
+    }()
+
+    _, _ = io.Copy(conn, os.Stdin)
+    conn.Close()
+    <-done // wait for background goroutine to finish
+}
+\end{lstlisting}
+
+Схема:
+
+\begin{center}
+\begin{tabular}{lll}
+main goroutine & stdin & $\rightarrow$ conn \\
+background goroutine & conn & $\rightarrow$ stdout
+\end{tabular}
+\end{center}
+
+\subsection{Версия с close(done)}
+
+\begin{lstlisting}
+// Netcat is a simple read/write client for TCP servers.
+package main
+
+import (
+    "io"
+    "log"
+    "net"
+    "os"
+)
+
+func main() {
+    conn, err := net.Dial("tcp", "localhost:8000")
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    done := make(chan struct{})
+    go func() {
+        _, _ = io.Copy(os.Stdout, conn)
+        close(done)
+    }()
+
+    _, _ = io.Copy(conn, os.Stdin)
+    conn.Close()
+    <-done // wait for background goroutine to finish
+}
+\end{lstlisting}
+
+Разница:
+
+\begin{center}
+\begin{tabular}{ll}
+\texttt{done <- struct\{\}\{\}} & отправить одно событие одному получателю \\
+\texttt{close(done)} & сообщить всем получателям, что событие произошло
+\end{tabular}
+\end{center}
+
+Для одного ожидающего получателя оба варианта работают. Но \texttt{close(done)} лучше выражает сигнальную природу канала.
+
+\section{Pipeline}
+
+Pipeline --- это конвейер из стадий, соединённых каналами.
+
+\begin{center}
+Counter $\rightarrow$ naturals $\rightarrow$ Squarer $\rightarrow$ squares $\rightarrow$ Printer
+\end{center}
+
+\begin{lstlisting}
+package main
+
+import "fmt"
+
+func main() {
+    naturals := make(chan int)
+    squares := make(chan int)
+
+    go func() { // Counter
+        for x := 0; ; x++ {
+            naturals <- x
+        }
+    }()
+
+    go func() { // Squarer
+        for {
+            x := <-naturals
+            squares <- x * x
+        }
+    }()
+
+    // Printer (in main goroutine)
+    for {
+        fmt.Println(<-squares)
+    }
+}
+\end{lstlisting}
+
+Так как каналы небуферизированные, каждая отправка синхронизируется с получением. Поэтому \texttt{Counter} не может бесконечно убежать вперёд: скорость всей цепочки задаётся самой медленной стадией. Это называется backpressure.
+
+Недостаток версии: она никогда не завершается.
+
+\section{Pipeline termination}
+
+Теперь источник генерирует только 100 чисел и закрывает канал.
+
+\begin{lstlisting}
+package main
+
+import "fmt"
+
+func main() {
+    naturals := make(chan int)
+    squares := make(chan int)
+
+    go func() { // Counter
+        for x := 0; x < 100; x++ {
+            naturals <- x
+        }
+        close(naturals)
+    }()
+
+    go func() { // Squarer
+        for {
+            x, ok := <-naturals
+            if !ok {
+                break
+            }
+            squares <- x * x
+        }
+
+        close(squares)
+    }()
+
+    // Printer (in main goroutine)
+    for x := range squares {
+        fmt.Println(x)
+    }
+}
+\end{lstlisting}
+
+Приём из канала может вернуть два значения:
+
+\begin{lstlisting}
+x, ok := <-naturals
+\end{lstlisting}
+
+Если \texttt{ok == false}, канал закрыт и значений больше нет.
+
+Более идиоматичная версия \texttt{Squarer} использует \texttt{range}:
+
+\begin{lstlisting}
+go func() { // Squarer
+    for x := range naturals {
+        squares <- x * x
+    }
+    close(squares)
+}()
+\end{lstlisting}
+
+Цикл \texttt{range} по каналу завершается автоматически, когда канал закрыт.
+
+\section{Однонаправленные каналы}
+
+Обычные сигнатуры:
+
+\begin{lstlisting}
+func counter(out chan int)
+func squarer(out, in chan int)
+func printer(in chan int)
+\end{lstlisting}
+
+Можно явно указать направление:
+
+\begin{lstlisting}
+var ch chan int = make(chan int)
+var send chan<- int = ch
+var recv <-chan int = ch
+\end{lstlisting}
+
+\begin{itemize}
+    \item \texttt{chan<- int} --- send-only channel;
+    \item \texttt{<-chan int} --- receive-only channel.
+\end{itemize}
+
+Идиоматичные сигнатуры для pipeline:
+
+\begin{lstlisting}
+func counter(out chan<- int)
+func squarer(out chan<- int, in <-chan int)
+func printer(in <-chan int)
+\end{lstlisting}
+
+Пример:
+
+\begin{lstlisting}
+func main() {
+    naturals := make(chan int)
+    squares := make(chan int)
+    go counter(naturals)
+    go squarer(squares, naturals)
+    printer(squares)
+}
+\end{lstlisting}
+
+Однонаправленные каналы улучшают читаемость и защищают от ошибок: если функция должна только читать, компилятор запретит отправку в этот канал.
+
+\section{Buffered channels}
+
+\begin{lstlisting}
+ch := make(chan string, 3)
+
+ch <- "A"
+ch <- "B"
+ch <- "C"
+
+fmt.Println(<-ch) // "A"
+
+fmt.Println(cap(ch)) // 3
+fmt.Println(len(ch)) // 2
+\end{lstlisting}
+
+Буферизированный канал работает как очередь FIFO. \texttt{cap(ch)} показывает размер буфера, \texttt{len(ch)} --- текущее количество элементов в буфере. В конкурентной программе \texttt{len(ch)} редко полезен для логики, потому что значение может измениться сразу после проверки.
+
+\section{Mirrored query}
+
+Идея mirrored query: отправить один и тот же запрос на несколько серверов и взять самый быстрый ответ.
+
+\begin{lstlisting}
+func mirroredQuery() string {
+    responses := make(chan string, 3)
+    go func() { responses <- request("asia.gopl.io") }()
+    go func() { responses <- request("europe.gopl.io") }()
+    go func() { responses <- request("americas.gopl.io") }()
+    return <-responses // return the quickest response
+}
+func request(hostname string) (response string) { /* ... */ }
+\end{lstlisting}
+
+Почему нельзя использовать \texttt{make(chan string)} без буфера? Если канал небуферизированный, первая горутина, которая пришлёт ответ, разблокирует \texttt{return <-responses}. Но две оставшиеся горутины позже попытаются отправить свои ответы, а получателя уже не будет. Они зависнут навсегда. Буфер размера 3 позволяет всем трём горутинам отправить ответ и завершиться.
+
+\section{Parallel loop: thumbnails}
+
+Исходная последовательная версия:
+
+\begin{lstlisting}
+// ImageFile reads an image from infile and writes
+// a thumbnail-size version of it in the same directory.
+// It returns the generated file name, e.g., "foo.thumb.jpg".
+func ImageFile(infile string) (string, error)
+
+// makeThumbnails makes thumbnails of the specified files.
+func makeThumbnails(filenames []string) {
+    for _, f := range filenames {
+        if _, err := thumbnail.ImageFile(f); err != nil {
+            log.Println(err)
+        }
+    }
+}
+\end{lstlisting}
+
+Некорректная попытка распараллелить:
+
+\begin{lstlisting}
+// NOTE: incorrect!
+func makeThumbnails2(filenames []string) {
+    for _, f := range filenames {
+        go thumbnail.ImageFile(f) // NOTE: ignoring errors
+    }
+}
+\end{lstlisting}
+
+Проблема: функция запускает горутины и сразу возвращается. Нет ожидания завершения, ошибки игнорируются.
+
+\subsection{Ожидание через канал}
+
+\begin{lstlisting}
+// makeThumbnails3 makes thumbnails of the specified files in parallel.
+func makeThumbnails3(filenames []string) {
+    ch := make(chan struct{})
+    for _, f := range filenames {
+        go func(f string) {
+            thumbnail.ImageFile(f) // NOTE: ignoring errors
+            ch <- struct{}{}
+        }(f)
+    }
+
+    // Wait for goroutines to complete.
+    for range filenames {
+        <-ch
+    }
+}
+\end{lstlisting}
+
+Здесь каждая горутина отправляет сигнал завершения в \texttt{ch}. Главная горутина ждёт столько сигналов, сколько было файлов.
+
+Важно, что \texttt{f} передаётся параметром:
+
+\begin{lstlisting}
+go func(f string) { ... }(f)
+\end{lstlisting}
+
+Это защищает от классической ошибки с захватом переменной цикла.
+
+\subsection{Версия с ошибками и багом}
+
+\begin{lstlisting}
+// makeThumbnails4 makes thumbnails for the specified files in parallel.
+// It returns an error if any step failed.
+func makeThumbnails4(filenames []string) error {
+    errors := make(chan error)
+    for _, f := range filenames {
+        go func(f string) {
+            _, err := thumbnail.ImageFile(f)
+            errors <- err
+        }(f)
+    }
+
+    for range filenames {
+        if err := <-errors; err != nil {
+            return err
+        }
+    }
+    return nil
+}
+\end{lstlisting}
+
+Баг: если одна из горутин вернёт ошибку, функция сразу возвращается. Остальные горутины могут потом попытаться отправить ошибку в небуферизированный канал \texttt{errors}, но получателя уже нет. Они зависнут. Исправления:
+
+\begin{itemize}
+    \item сделать канал буферизированным на \texttt{len(filenames)};
+    \item или всегда дочитывать все ошибки перед возвратом;
+    \item или использовать \texttt{sync.WaitGroup} и отдельную стратегию сбора ошибок.
+\end{itemize}
+
+\subsection{Сбор результатов через buffered channel}
+
+\begin{lstlisting}
+func makeThumbnails5(filenames []string) (thumbfiles []string, err error) {
+    type item struct {
+        thumbfile string
+        err       error
+    }
+    ch := make(chan item, len(filenames))
+    for _, f := range filenames {
+        go func(f string) {
+            var it item
+            it.thumbfile, it.err = thumbnail.ImageFile(f)
+            ch <- it
+        }(f)
+    }
+    for range filenames {
+        it := <-ch
+        if it.err != nil {
+            return nil, it.err
+        }
+        thumbfiles = append(thumbfiles, it.thumbfile)
+    }
+    return thumbfiles, nil
+}
+\end{lstlisting}
+
+Буфер размера \texttt{len(filenames)} гарантирует, что горутины смогут отправить результат даже если вызывающая функция уже решила завершиться.
+
+\subsection{WaitGroup}
+
+\begin{lstlisting}
+func makeThumbnails5(filenames []string) {
+    var wg sync.WaitGroup
+    for _, f := range filenames {
+        wg.Add(1)
+        go func(f string) {
+            defer wg.Done()
+
+            _, _ = thumbnail.ImageFile(f)
+        }(f)
+    }
+    wg.Wait()
+}
+\end{lstlisting}
+
+\texttt{sync.WaitGroup} --- стандартный способ ждать завершения группы горутин:
+
+\begin{itemize}
+    \item \texttt{wg.Add(1)} увеличивает счётчик задач;
+    \item \texttt{defer wg.Done()} уменьшает счётчик при завершении горутины;
+    \item \texttt{wg.Wait()} блокируется, пока счётчик не станет нулём.
+\end{itemize}
+
+\texttt{Add(1)} должен быть до запуска горутины.
+
+\section{Web Crawler}
+
+Функция обхода одной страницы:
+
+\begin{lstlisting}
+func crawl(url string) []string {
+    fmt.Println(url)
+    list, err := links.Extract(url)
+    if err != nil {
+        log.Print(err)
+    }
+    return list
+}
+\end{lstlisting}
+
+Первая версия обходчика:
+
+\begin{lstlisting}
+func main() {
+    worklist := make(chan []string)
+
+    // Start with the command-line arguments.
+    go func() { worklist <- os.Args[1:] }()
+
+    // Crawl the web concurrently.
+    seen := make(map[string]bool)
+    for list := range worklist {
+        for _, link := range list {
+            if !seen[link] {
+                seen[link] = true
+                go func(link string) {
+                    worklist <- crawl(link)
+                }(link)
+            }
+        }
+    }
+}
+\end{lstlisting}
+
+Почему этот код упадёт или зависнет? Цикл \texttt{for list := range worklist} ждёт закрытия канала \texttt{worklist}, но канал никогда не закрывается. Программа не знает, когда все порождённые горутины завершились. Нужен счётчик активных задач или \texttt{WaitGroup}.
+
+\subsection{Ограничение параллелизма через semaphore}
+
+\begin{lstlisting}
+// tokens is a counting semaphore used to
+// enforce a limit of 20 concurrent requests.
+var tokens = make(chan struct{}, 20)
+
+func crawl(url string) []string {
+    fmt.Println(url)
+    tokens <- struct{}{} // acquire a token
+    list, err := links.Extract(url)
+    <-tokens // release the token
+    if err != nil {
+        log.Print(err)
+    }
+    return list
+}
+\end{lstlisting}
+
+Буферизированный канал на 20 элементов ограничивает число одновременных HTTP-запросов.
+
+\section{Select}
+
+Простой countdown:
+
+\begin{lstlisting}
+func main() {
+    fmt.Println("Commencing countdown.")
+    tick := time.Tick(1 * time.Second) // just example, use time.NewTicker.
+    for countdown := 10; countdown > 0; countdown-- {
+        fmt.Println(countdown)
+        <-tick
+    }
+    launch()
+}
+\end{lstlisting}
+
+Горутина для abort-сигнала:
+
+\begin{lstlisting}
+abort := make(chan struct{})
+go func() {
+    os.Stdin.Read(make([]byte, 1)) // read a single byte
+    abort <- struct{}{}
+}()
+\end{lstlisting}
+
+Общая форма \texttt{select}:
+
+\begin{lstlisting}
+select {
+case <-ch1:
+    // ...
+case x := <-ch2:
+    // ...use x...
+case ch3 <- y:
+    // ...
+default:
+    // ...
+}
+\end{lstlisting}
+
+\texttt{select} блокируется, пока ни один из case не может выполниться. Если есть \texttt{default}, то \texttt{select} не блокируется.
+
+\section{Launch Abort}
+
+\begin{lstlisting}
+func main() {
+    // ...create abort channel...
+    fmt.Println("Commencing countdown. Press return to abort.")
+    select {
+    case <-time.After(10 * time.Second):
+        // Do nothing.
+    case <-abort:
+        fmt.Println("Launch aborted!")
+        return
+    }
+    launch()
+}
+\end{lstlisting}
+
+Здесь \texttt{select} ждёт одно из двух событий:
+\begin{itemize}
+    \item истекло 10 секунд;
+    \item пользователь нажал Enter и пришёл сигнал abort.
+\end{itemize}
+
+\section{Ticker}
+
+Учебная реализация:
+
+\begin{lstlisting}
+func Tick(d time.Duration) <-chan time.Time {
+    ch := make(chan time.Time)
+    go func() {
+        for {
+            time.Sleep(d)
+            ch <- time.Now()
+        }
+    }()
+    return ch
+}
+\end{lstlisting}
+
+\texttt{time.Tick} удобно, но его нельзя остановить. Для долгоживущих программ лучше:
+
+\begin{lstlisting}
+ticker := time.NewTicker(1 * time.Second)
+defer ticker.Stop() // cause the ticker's goroutine to terminate
+
+<-ticker.C // receive from the ticker's channel
+\end{lstlisting}
+
+\section{Non-blocking send and receive}
+
+Неблокирующее получение:
+
+\begin{lstlisting}
+select {
+case <-ch:
+    // received
+
+default:
+    // no value available
+}
+\end{lstlisting}
+
+Неблокирующая отправка:
+
+\begin{lstlisting}
+select {
+case ch <- "A":
+    // sent
+
+default:
+    // channel is not ready
+}
+\end{lstlisting}
+
+\section{Directory Traversal: du1}
+
+Первая версия считает суммарный размер файлов в директории. Ниже дана современная компилируемая версия через \texttt{os.ReadDir} и \texttt{os.DirEntry}.
+
+\begin{lstlisting}
+// The du1 command computes the disk usage of the files in a directory.
+package main
+
+import (
+    "flag"
+    "fmt"
+    "os"
+    "path/filepath"
+)
+
+func main() {
+    flag.Parse()
+    roots := flag.Args()
+    if len(roots) == 0 {
+        roots = []string{"."}
+    }
+
+    fileSizes := make(chan int64)
+    go func() {
+        for _, root := range roots {
+            walkDir(root, fileSizes)
+        }
+        close(fileSizes)
+    }()
+
+    var nfiles, nbytes int64
+    for size := range fileSizes {
+        nfiles++
+        nbytes += size
+    }
+    printDiskUsage(nfiles, nbytes)
+}
+
+func printDiskUsage(nfiles, nbytes int64) {
+    fmt.Printf("%d files  %.1f GB\n", nfiles, float64(nbytes)/1e9)
+}
+
+func walkDir(dir string, fileSizes chan<- int64) {
+    for _, entry := range dirents(dir) {
+        if entry.IsDir() {
+            subdir := filepath.Join(dir, entry.Name())
+            walkDir(subdir, fileSizes)
+        } else {
+            info, err := entry.Info()
+            if err != nil {
+                fmt.Fprintf(os.Stderr, "du1: %v\n", err)
+                continue
+            }
+            fileSizes <- info.Size()
+        }
+    }
+}
+
+func dirents(dir string) []os.DirEntry {
+    entries, err := os.ReadDir(dir)
+    if err != nil {
+        fmt.Fprintf(os.Stderr, "du1: %v\n", err)
+        return nil
+    }
+    return entries
+}
+\end{lstlisting}
+
+Канал \texttt{fileSizes} передаёт размеры найденных файлов. После завершения обхода канал закрывается, и \texttt{range fileSizes} в \texttt{main} завершается.
+
+\section{Directory Traversal Progress: du2}
+
+Версия \texttt{du2} добавляет периодический вывод прогресса через \texttt{select} и \texttt{time.Tick}.
+
+\begin{lstlisting}
+package main
+
+import (
+    "flag"
+    "fmt"
+    "os"
+    "path/filepath"
+    "time"
+)
+
+var verbose = flag.Bool("v", false, "show verbose progress messages")
+
+func main() {
+    flag.Parse()
+    roots := flag.Args()
+    if len(roots) == 0 {
+        roots = []string{"."}
+    }
+
+    fileSizes := make(chan int64)
+    go func() {
+        for _, root := range roots {
+            walkDir(root, fileSizes)
+        }
+        close(fileSizes)
+    }()
+
+    var tick <-chan time.Time
+    if *verbose {
+        tick = time.Tick(500 * time.Millisecond)
+    }
+    var nfiles, nbytes int64
+loop:
+    for {
+        select {
+        case size, ok := <-fileSizes:
+            if !ok {
+                break loop
+            }
+            nfiles++
+            nbytes += size
+        case <-tick:
+            printDiskUsage(nfiles, nbytes)
+        }
+    }
+    printDiskUsage(nfiles, nbytes)
+}
+
+func printDiskUsage(nfiles, nbytes int64) {
+    fmt.Printf("%d files  %.1f GB\n", nfiles, float64(nbytes)/1e9)
+}
+
+func walkDir(dir string, fileSizes chan<- int64) {
+    for _, entry := range dirents(dir) {
+        if entry.IsDir() {
+            subdir := filepath.Join(dir, entry.Name())
+            walkDir(subdir, fileSizes)
+        } else {
+            info, err := entry.Info()
+            if err != nil {
+                fmt.Fprintf(os.Stderr, "du: %v\n", err)
+                continue
+            }
+            fileSizes <- info.Size()
+        }
+    }
+}
+
+func dirents(dir string) []os.DirEntry {
+    entries, err := os.ReadDir(dir)
+    if err != nil {
+        fmt.Fprintf(os.Stderr, "du: %v\n", err)
+        return nil
+    }
+    return entries
+}
+\end{lstlisting}
+
+Приём:
+
+\begin{lstlisting}
+var tick <-chan time.Time
+if *verbose {
+    tick = time.Tick(500 * time.Millisecond)
+}
+\end{lstlisting}
+
+Если \texttt{-v} не указан, \texttt{tick == nil}. Чтение из nil-канала блокируется навсегда, поэтому соответствующая ветка \texttt{select} фактически отключена.
+
+Метка \texttt{loop} нужна, потому что обычный \texttt{break} вышел бы только из \texttt{select}, а не из внешнего \texttt{for}.
+
+\section{Concurrent Directory Traversal: du3}
+
+Версия \texttt{du3} обходит поддиректории параллельно и использует \texttt{sync.WaitGroup}.
+
+\begin{lstlisting}
+package main
+
+import (
+    "flag"
+    "fmt"
+    "os"
+    "path/filepath"
+    "sync"
+    "time"
+)
+
+var vFlag = flag.Bool("v", false, "show verbose progress messages")
+
+func main() {
+    flag.Parse()
+
+    roots := flag.Args()
+    if len(roots) == 0 {
+        roots = []string{"."}
+    }
+
+    fileSizes := make(chan int64)
+    var n sync.WaitGroup
+    for _, root := range roots {
+        n.Add(1)
+        go walkDir(root, &n, fileSizes)
+    }
+    go func() {
+        n.Wait()
+        close(fileSizes)
+    }()
+
+    var tick <-chan time.Time
+    if *vFlag {
+        tick = time.Tick(500 * time.Millisecond)
+    }
+    var nfiles, nbytes int64
+loop:
+    for {
+        select {
+        case size, ok := <-fileSizes:
+            if !ok {
+                break loop
+            }
+            nfiles++
+            nbytes += size
+        case <-tick:
+            printDiskUsage(nfiles, nbytes)
+        }
+    }
+
+    printDiskUsage(nfiles, nbytes)
+}
+
+func printDiskUsage(nfiles, nbytes int64) {
+    fmt.Printf("%d files  %.1f GB\n", nfiles, float64(nbytes)/1e9)
+}
+
+func walkDir(dir string, n *sync.WaitGroup, fileSizes chan<- int64) {
+    defer n.Done()
+
+    for _, entry := range dirents(dir) {
+        if entry.IsDir() {
+            n.Add(1)
+            subdir := filepath.Join(dir, entry.Name())
+            go walkDir(subdir, n, fileSizes)
+        } else {
+            info, err := entry.Info()
+            if err != nil {
+                fmt.Fprintf(os.Stderr, "du: %v\n", err)
+                continue
+            }
+            fileSizes <- info.Size()
+        }
+    }
+}
+
+var sema = make(chan struct{}, 20)
+
+func dirents(dir string) []os.DirEntry {
+    sema <- struct{}{}
+    defer func() { <-sema }()
+
+    entries, err := os.ReadDir(dir)
+    if err != nil {
+        fmt.Fprintf(os.Stderr, "du: %v\n", err)
+        return nil
+    }
+    return entries
+}
+\end{lstlisting}
+
+\texttt{WaitGroup} считает активные обходы. Когда все \texttt{walkDir} завершились, отдельная горутина закрывает \texttt{fileSizes}.
+
+\subsection{Семафор через buffered channel}
+
+\begin{lstlisting}
+var sema = make(chan struct{}, 20)
+
+sema <- struct{}{}        // acquire token
+defer func() { <-sema }() // release token
+\end{lstlisting}
+
+Если в буфере уже 20 токенов, новая горутина блокируется. Так мы не даём программе открыть слишком много директорий одновременно.
+
+\section{Cancelation: du4}
+
+Версия \texttt{du4} добавляет отмену: пользователь нажимает Enter, канал \texttt{done} закрывается, и обход быстро прекращается.
+
+\begin{lstlisting}
+package main
+
+import (
+    "fmt"
+    "os"
+    "path/filepath"
+    "sync"
+    "time"
+)
+
+var done = make(chan struct{})
+
+func cancelled() bool {
+    select {
+    case <-done:
+        return true
+    default:
+        return false
+    }
+}
+
+func main() {
+    roots := os.Args[1:]
+    if len(roots) == 0 {
+        roots = []string{"."}
+    }
+
+    go func() {
+        _, _ = os.Stdin.Read(make([]byte, 1))
+        close(done)
+    }()
+
+    fileSizes := make(chan int64)
+    var n sync.WaitGroup
+    for _, root := range roots {
+        n.Add(1)
+        go walkDir(root, &n, fileSizes)
+    }
+    go func() {
+        n.Wait()
+        close(fileSizes)
+    }()
+
+    tick := time.Tick(500 * time.Millisecond)
+    var nfiles, nbytes int64
+loop:
+    for {
+        select {
+        case <-done:
+            for range fileSizes {
+                // drain channel
+            }
+            return
+        case size, ok := <-fileSizes:
+            if !ok {
+                break loop
+            }
+            nfiles++
+            nbytes += size
+        case <-tick:
+            printDiskUsage(nfiles, nbytes)
+        }
+    }
+    printDiskUsage(nfiles, nbytes)
+}
+
+func printDiskUsage(nfiles, nbytes int64) {
+    fmt.Printf("%d files  %.1f GB\n", nfiles, float64(nbytes)/1e9)
+}
+
+func walkDir(dir string, n *sync.WaitGroup, fileSizes chan<- int64) {
+    defer n.Done()
+    if cancelled() {
+        return
+    }
+    for _, entry := range dirents(dir) {
+        if entry.IsDir() {
+            n.Add(1)
+            subdir := filepath.Join(dir, entry.Name())
+            go walkDir(subdir, n, fileSizes)
+        } else {
+            fileSizes <- entry.Size()
+        }
+    }
+}
+
+var sema = make(chan struct{}, 20)
+
+func dirents(dir string) []os.FileInfo {
+    select {
+    case sema <- struct{}{}:
+    case <-done:
+        return nil
+    }
+    defer func() { <-sema }()
+
+    f, err := os.Open(dir)
+    if err != nil {
+        fmt.Fprintf(os.Stderr, "du: %v\n", err)
+        return nil
+    }
+    defer f.Close()
+
+    entries, err := f.Readdir(0)
+    if err != nil {
+        fmt.Fprintf(os.Stderr, "du: %v\n", err)
+    }
+    return entries
+}
+\end{lstlisting}
+
+\subsection{Канал done как broadcast}
+
+\begin{lstlisting}
+close(done)
+\end{lstlisting}
+
+Закрытие канала мгновенно разблокирует все чтения из него. Поэтому \texttt{done} удобно использовать как broadcast-сигнал отмены.
+
+\subsection{Неблокирующая проверка отмены}
+
+\begin{lstlisting}
+func cancelled() bool {
+    select {
+    case <-done:
+        return true
+    default:
+        return false
+    }
+}
+\end{lstlisting}
+
+Если \texttt{done} закрыт, функция вернёт \texttt{true}. Если нет, сработает \texttt{default}, и функция не зависнет.
+
+\subsection{Drain fileSizes}
+
+После отмены основной код делает:
+
+\begin{lstlisting}
+for range fileSizes {
+    // drain channel
+}
+\end{lstlisting}
+
+Это нужно, чтобы уже запущенные горутины не зависли на отправке в \texttt{fileSizes}. Мы больше не используем значения, но продолжаем читать канал, пока он не закроется.
+
+\subsection{Отмена при ожидании семафора}
+
+\begin{lstlisting}
+select {
+case sema <- struct{}{}:
+case <-done:
+    return nil
+}
+\end{lstlisting}
+
+Горутина ждёт либо свободный токен семафора, либо сигнал отмены. Это лучше, чем просто \texttt{sema <- struct\{\}\{\}}, потому что при отмене горутина не зависает в ожидании семафора.
+
+\section{Chat server}
+
+Финальный пример лекции объединяет TCP, горутины, каналы и \texttt{select}. Это простой чат-сервер.
+
+\begin{lstlisting}
+// Chat is a server that lets clients chat with each other.
+package main
+
+import (
+    "bufio"
+    "fmt"
+    "log"
+    "net"
+)
+
+type client chan<- string // an outgoing message channel
+
+var (
+    entering = make(chan client)
+    leaving  = make(chan client)
+    messages = make(chan string) // all incoming client messages
+)
+
+func broadcaster() {
+    clients := make(map[client]bool) // all connected clients
+    for {
+        select {
+        case msg := <-messages:
+            for cli := range clients {
+                cli <- msg
+            }
+        case cli := <-entering:
+            clients[cli] = true
+        case cli := <-leaving:
+            delete(clients, cli)
+            close(cli)
+        }
+    }
+}
+
+func handleConn(conn net.Conn) {
+    ch := make(chan string) // outgoing client messages
+    go clientWriter(conn, ch)
+
+    who := conn.RemoteAddr().String()
+    ch <- "You are " + who
+    messages <- who + " has arrived"
+    entering <- ch
+
+    input := bufio.NewScanner(conn)
+    for input.Scan() {
+        messages <- who + ": " + input.Text()
+    }
+    // NOTE: ignoring potential errors from input.Err()
+    leaving <- ch
+    messages <- who + " has left"
+    conn.Close()
+}
+
+func clientWriter(conn net.Conn, ch <-chan string) {
+    for msg := range ch {
+        fmt.Fprintln(conn, msg) // NOTE: ignoring network errors
+    }
+}
+
+func main() {
+    listener, err := net.Listen("tcp", "localhost:8000")
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    go broadcaster()
+    for {
+        conn, err := listener.Accept()
+        if err != nil {
+            log.Print(err)
+            continue
+        }
+        go handleConn(conn)
+    }
+}
+\end{lstlisting}
+
+\subsection{Архитектура}
+
+\begin{itemize}
+    \item \texttt{main} принимает TCP-подключения.
+    \item Для каждого подключения запускается \texttt{go handleConn(conn)}.
+    \item \texttt{handleConn} читает сообщения клиента и отправляет их в общий канал \texttt{messages}.
+    \item \texttt{broadcaster} хранит множество клиентов и рассылает всем сообщения.
+    \item \texttt{clientWriter} пишет сообщения из персонального канала клиента в TCP-соединение.
+\end{itemize}
+
+\subsection{Почему client --- send-only channel}
+
+\begin{lstlisting}
+type client chan<- string
+\end{lstlisting}
+
+Для \texttt{broadcaster} клиент --- это канал, в который можно отправлять строки. Читать из него \texttt{broadcaster} не должен. Тип \texttt{chan<- string} выражает это явно и позволяет компилятору ловить ошибки.
+
+\subsection{broadcaster как event loop}
+
+\begin{lstlisting}
+select {
+case msg := <-messages:
+    for cli := range clients {
+        cli <- msg
+    }
+case cli := <-entering:
+    clients[cli] = true
+case cli := <-leaving:
+    delete(clients, cli)
+    close(cli)
+}
+\end{lstlisting}
+
+Это event loop. Одна горутина владеет map \texttt{clients}. Поэтому не нужен mutex: только \texttt{broadcaster} читает и изменяет эту map.
+
+\subsection{Жизненный цикл клиента}
+
+\begin{enumerate}
+    \item Клиент подключается.
+    \item \texttt{handleConn} создаёт персональный канал \texttt{ch}.
+    \item Запускается \texttt{clientWriter(conn, ch)}.
+    \item Канал клиента отправляется в \texttt{entering}.
+    \item Все строки клиента отправляются в \texttt{messages}.
+    \item При отключении канал отправляется в \texttt{leaving}.
+    \item \texttt{broadcaster} удаляет клиента и закрывает его канал.
+\end{enumerate}
+
+Проверять можно несколькими клиентами:
+
+\begin{lstlisting}[style=bashstyle]
+nc localhost 8000
+\end{lstlisting}
+
+\section{Главные паттерны лекции}
+
+\subsection{1. Запуск конкурентной работы}
+
+\begin{lstlisting}
+go f()
+\end{lstlisting}
+
+\subsection{2. Сигнальный канал}
+
+\begin{lstlisting}
+done := make(chan struct{})
+close(done)
+\end{lstlisting}
+
+\subsection{3. Pipeline}
+
+\begin{lstlisting}
+for x := range in {
+    out <- process(x)
+}
+close(out)
+\end{lstlisting}
+
+\subsection{4. Ожидание группы горутин}
+
+\begin{lstlisting}
+var wg sync.WaitGroup
+wg.Add(1)
+go func() {
+    defer wg.Done()
+    // work
+}()
+wg.Wait()
+\end{lstlisting}
+
+\subsection{5. Семафор через buffered channel}
+
+\begin{lstlisting}
+sema := make(chan struct{}, 20)
+sema <- struct{}{}        // acquire
+defer func() { <-sema }() // release
+\end{lstlisting}
+
+\subsection{6. Non-blocking select}
+
+\begin{lstlisting}
+select {
+case <-ch:
+    // ready
+default:
+    // not ready
+}
+\end{lstlisting}
+
+\section{Типичные ошибки}
+
+\subsection*{Ошибка 1. Запустили горутины и сразу вышли}
+
+\begin{lstlisting}
+for _, f := range filenames {
+    go thumbnail.ImageFile(f)
+}
+// function returns immediately
+\end{lstlisting}
+
+Нужно ждать завершения через канал или \texttt{sync.WaitGroup}.
+
+\subsection*{Ошибка 2. Ранний return оставляет горутины заблокированными}
+
+\begin{lstlisting}
+if err := <-errors; err != nil {
+    return err
+}
+\end{lstlisting}
+
+Если другие горутины потом отправят в небуферизированный канал, они зависнут. Возможное решение --- буферизировать канал на число задач.
+
+\subsection*{Ошибка 3. Никогда не закрыли канал, по которому делают range}
+
+\begin{lstlisting}
+for x := range ch {
+    // waits until ch is closed
+}
+\end{lstlisting}
+
+Если канал никто не закроет, цикл может ждать вечно.
+
+\subsection*{Ошибка 4. Отправка в закрытый канал}
+
+\begin{lstlisting}
+close(ch)
+ch <- x // panic
+\end{lstlisting}
+
+Закрывать канал должен отправитель, когда он точно знает, что новых значений не будет.
+
+\subsection*{Ошибка 5. Неограниченное число горутин}
+
+В crawler или directory traversal легко создать слишком много горутин. Для ограничения используют buffered channel как semaphore.
+
+\subsection*{Ошибка 6. Забыли drain при отмене}
+
+Если после отмены перестать читать канал результатов, уже запущенные горутины могут зависнуть на отправке. Иногда нужно дочитать и выбросить остатки.
+
+\section{Краткая шпаргалка}
+
+\begin{longtable}{p{0.35\textwidth}p{0.55\textwidth}}
+\textbf{Конструкция} & \textbf{Смысл} \\
+\hline
+\texttt{go f()} & запустить функцию в новой горутине \\
+\texttt{ch := make(chan T)} & создать небуферизированный канал \\
+\texttt{ch := make(chan T, n)} & создать буферизированный канал \\
+\texttt{ch <- x} & отправить значение \\
+\texttt{x := <-ch} & получить значение \\
+\texttt{x, ok := <-ch} & получить значение и проверить, открыт ли канал \\
+\texttt{close(ch)} & закрыть канал \\
+\texttt{for x := range ch} & читать до закрытия канала \\
+\texttt{select \{ ... \}} & ждать несколько операций с каналами \\
+\texttt{default} в \texttt{select} & сделать операцию неблокирующей \\
+\texttt{chan<- T} & канал только для отправки \\
+\texttt{<-chan T} & канал только для получения \\
+\texttt{sync.WaitGroup} & ожидание группы горутин \\
+\texttt{chan struct\{\}} & сигнальный канал без полезных данных \\
+\end{longtable}
+
+\end{document}
